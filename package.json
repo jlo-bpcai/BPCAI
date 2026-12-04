@@ -1,0 +1,14 @@
+{
+  "name": "blueprintcheck-ai",
+  "version": "3.3.0",
+  "private": true,
+  "type": "module",
+  "description": "Проверка чертежей (PDF/DXF/DWG) через Gemini",
+  "scripts": {
+    "start": "node server.js",
+    "check": "node check-gemini.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

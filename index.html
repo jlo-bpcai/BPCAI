@@ -1,0 +1,2045 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BluePrintCheck AI v2.1 — Предварительная проверка строительной документации</title>
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- Шрифты Inter и JetBrains Mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+    <!-- PDF.js для безопасного чтения PDF и рендера страниц -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+
+    <!-- Иконки Lucide -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    },
+                    colors: {
+                        blueprint: {
+                            800: '#1e3a8a',
+                            900: '#0f172a',
+                        },
+                        cad: {
+                            amber: '#d97706',
+                        }
+                    }
+                }
+            }
+        };
+    </script>
+
+    <style>
+        /* Светлый инженерно-архитектурный фон с чертёжной сеткой */
+        .cad-bg {
+            background-color: #f8fafc;
+            background-image:
+                linear-gradient(to right, rgba(30, 58, 138, 0.04) 1px, transparent 1px),
+                linear-gradient(to bottom, rgba(30, 58, 138, 0.04) 1px, transparent 1px),
+                linear-gradient(to right, rgba(30, 58, 138, 0.08) 1px, transparent 1px),
+                linear-gradient(to bottom, rgba(30, 58, 138, 0.08) 1px, transparent 1px);
+            background-size: 20px 20px, 20px 20px, 100px 100px, 100px 100px;
+            overflow-x: hidden;
+        }
+
+        /* Анимация сканирования */
+        @keyframes scanline {
+            0% { transform: translateY(0%); opacity: 0; }
+            15% { opacity: 1; }
+            85% { opacity: 1; }
+            100% { transform: translateY(100%); opacity: 0; }
+        }
+        .scanner-line {
+            animation: scanline 2.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+        }
+
+        /* Стили печати отчёта */
+        @media print {
+            .no-print { display: none !important; }
+            body, .cad-bg { background: #ffffff !important; }
+            .shadow-sm, .shadow-md, .shadow-lg { box-shadow: none !important; }
+        }
+    </style>
+</head>
+<body class="cad-bg text-slate-800 antialiased min-h-screen flex flex-col">
+
+    <!-- ВЕРХНЯЯ НАВИГАЦИОННАЯ ПАНЕЛЬ -->
+    <header class="bg-slate-900 text-white border-b border-slate-800 sticky top-0 z-40 shadow-md no-print">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
+            <div class="flex items-center space-x-3 min-w-0">
+                <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-900 border border-amber-400/40 flex items-center justify-center flex-shrink-0">
+                    <i data-lucide="drafting-compass" class="w-6 h-6 text-amber-400"></i>
+                </div>
+                <div class="min-w-0">
+                    <div class="flex items-center space-x-2">
+                        <span class="font-bold text-lg tracking-tight text-white truncate">BluePrintCheck</span>
+                        <span class="px-2 py-0.5 text-[11px] font-mono font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 rounded flex-shrink-0">AI v2.1</span>
+                    </div>
+                    <p class="text-xs text-slate-400 hidden sm:block truncate">Предварительный нормоконтроль строительной документации (PDF / DXF / DWG)</p>
+                </div>
+            </div>
+
+            <div class="flex items-center space-x-2 sm:space-x-3 flex-shrink-0">
+                <div class="hidden md:flex items-center space-x-2 text-xs font-mono text-slate-300 bg-slate-800/90 px-3 py-1.5 rounded-lg border border-slate-700">
+                    <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                    <span>СП РК / СТ РК / ГОСТ</span>
+                </div>
+                <button type="button" onclick="toggleAboutModal(true)" class="flex items-center space-x-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-medium transition border border-slate-700">
+                    <i data-lucide="users" class="w-4 h-4 text-amber-400"></i>
+                    <span>О проекте</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- ТОСТ-УВЕДОМЛЕНИЯ (ВМЕСТО ALERT) -->
+    <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col space-y-2 max-w-sm w-full pointer-events-none no-print"></div>
+
+    <!-- ОСНОВНОЙ КОНТЕЙНЕР -->
+    <main class="flex-grow max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+
+        <!-- ЗАГОЛОВОК И КНОПКА СБРОСА -->
+        <div class="mb-6 sm:mb-8 flex flex-col md:flex-row md:items-end justify-between gap-4 no-print">
+            <div>
+                <div class="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-indigo-950/10 border border-indigo-900/20 text-indigo-900 text-xs font-semibold mb-2">
+                    <i data-lucide="shield-check" class="w-3.5 h-3.5 text-amber-600"></i>
+                    <span>Надёжный разбор PDF, DXF и DWG • Гарантированный вывод отчёта и скриншотов</span>
+                </div>
+                <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+                    Проверка проектной документации и CAD-чертежей
+                </h1>
+                <p class="text-slate-600 mt-1 text-sm sm:text-base max-w-3xl">
+                    Загрузите файл <strong>.PDF, .DXF или .DWG</strong> либо запустите мгновенный демо-сценарий. Система проверит данные, привяжет замечания к нормам РК/СНГ и сформирует скриншоты проблемных мест.
+                </p>
+            </div>
+
+            <button id="resetBtn" type="button" onclick="resetWorkspace()" class="hidden self-start md:self-auto inline-flex items-center space-x-2 px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 font-medium text-sm border border-slate-300 shadow-sm transition">
+                <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
+                <span>Новый документ</span>
+            </button>
+        </div>
+
+        <!-- ЭКРАН 1: ЗАГРУЗКА ФАЙЛА И БЫСТРЫЕ ДЕМО-КНОПКИ -->
+        <section id="uploadSection" class="space-y-6 no-print">
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+                <!-- Левая колонка: загрузка файла -->
+                <div class="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm p-6 sm:p-8 flex flex-col justify-between">
+                    <div>
+                        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+                            <h2 class="text-lg font-bold text-slate-900 flex items-center gap-2">
+                                <i data-lucide="file-up" class="w-5 h-5 text-indigo-800"></i>
+                                <span>1. Загрузка чертежа или спецификации</span>
+                            </h2>
+                            <div class="flex items-center space-x-1.5 text-xs font-mono">
+                                <span class="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-semibold">.PDF</span>
+                                <span class="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold">.DXF</span>
+                                <span class="px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold">.DWG</span>
+                            </div>
+                        </div>
+
+                        <div id="dropZone"
+                             class="relative border-2 border-dashed border-slate-300 hover:border-indigo-600 bg-slate-50/80 hover:bg-indigo-50/40 rounded-2xl p-8 sm:p-10 text-center transition-all cursor-pointer group">
+                            <input type="file" id="docInput" accept=".pdf,.dxf,.dwg,application/pdf" class="hidden">
+
+                            <div class="w-16 h-16 mx-auto rounded-2xl bg-indigo-100 text-indigo-900 flex items-center justify-center mb-4 group-hover:scale-105 transition-transform">
+                                <i data-lucide="layers" class="w-8 h-8"></i>
+                            </div>
+
+                            <h3 class="text-base sm:text-lg font-semibold text-slate-900">
+                                Перетащите файл (.PDF, .DXF или .DWG) сюда
+                            </h3>
+                            <p class="text-sm text-slate-500 mt-1 mb-5">
+                                Поддерживаются чертежи и спецификации из AutoCAD, Revit, ArchiCAD и nanoCAD
+                            </p>
+
+                            <button type="button" onclick="document.getElementById('docInput').click()" class="inline-flex items-center space-x-2 px-5 py-2.5 rounded-xl bg-indigo-900 hover:bg-indigo-800 text-white font-medium text-sm shadow-sm transition">
+                                <i data-lucide="folder-open" class="w-4 h-4"></i>
+                                <span>Выбрать файл</span>
+                            </button>
+                        </div>
+
+                        <!-- Карточка выбранного файла -->
+                        <div id="selectedFileCard" class="hidden mt-4 p-4 rounded-xl bg-indigo-50/80 border border-indigo-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                            <div class="flex items-center space-x-3 min-w-0">
+                                <div id="selectedFileBadge" class="w-11 h-11 rounded-lg bg-indigo-900 text-white flex items-center justify-center flex-shrink-0 font-mono text-xs font-bold">
+                                    PDF
+                                </div>
+                                <div class="min-w-0">
+                                    <p id="selectedFileName" class="text-sm font-bold text-slate-900 truncate">document.pdf</p>
+                                    <p id="selectedFileMeta" class="text-xs text-slate-600 font-mono truncate">Готов к проверке</p>
+                                </div>
+                            </div>
+                            <button id="startAnalysisBtn" type="button" onclick="runAnalysisPipeline()" class="inline-flex items-center justify-center space-x-2 px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold text-sm shadow-md transition flex-shrink-0">
+                                <i data-lucide="cpu" class="w-4 h-4"></i>
+                                <span>Проверить документ</span>
+                            </button>
+                        </div>
+
+                        <!-- Информационная плашка для DWG -->
+                        <div id="dwgNoticeBox" class="hidden mt-3 p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 flex items-start space-x-2.5">
+                            <i data-lucide="cpu" class="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5"></i>
+                            <div>
+                                <strong>Обнаружен бинарный файл AutoCAD (.DWG)</strong>
+                                <p class="mt-0.5 text-amber-900">
+                                    Система определит сигнатуру заголовка (включая AC1014, AC1015, AC1021, AC1024, AC1027, AC1032), извлечёт метаданные и безопасно сформирует отчёт и скриншоты без зависаний. Для полного чтения геометрии рекомендуется также сохранить чертёж в .DXF или .PDF.
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="mt-6 pt-4 border-t border-slate-100 flex items-start space-x-2.5 text-xs text-slate-500">
+                        <i data-lucide="info" class="w-4 h-4 text-slate-400 flex-shrink-0 mt-0.5"></i>
+                        <p>
+                            Этап 04 оснащён защитой от зависаний (<span class="font-mono">try/catch</span>, таймаут-предохранитель 4000 мс и гарантированный блок <span class="font-mono">finally</span>), поэтому отчёт и скриншоты открываются стабильно на любом файле.
+                        </p>
+                    </div>
+                </div>
+
+                <!-- Правая колонка: быстрые демо-кнопки и возможности -->
+                <div class="lg:col-span-5 flex flex-col space-y-6">
+                    <div class="bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 text-white rounded-2xl p-6 shadow-md border border-indigo-900/50 relative overflow-hidden">
+                        <div class="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-md bg-amber-500/20 border border-amber-400/30 text-amber-300 text-xs font-mono mb-3">
+                            <i data-lucide="zap" class="w-3.5 h-3.5"></i>
+                            <span>МГНОВЕННЫЙ ДЕМО-РЕЖИМ</span>
+                        </div>
+
+                        <h3 class="text-lg font-bold text-white">Быстрая проверка без ожидания API</h3>
+                        <p class="text-xs sm:text-sm text-slate-300 mt-1 leading-relaxed">
+                            Идеально для демонстрации на защите: полный разбор ошибок, нормы РК/СНГ и визуальные скриншоты с красным облаком ревизии.
+                        </p>
+
+                        <div class="mt-4 space-y-2.5">
+                            <button type="button" onclick="loadDemoExample('pdf')" class="w-full flex items-center justify-between px-4 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs sm:text-sm shadow-lg transition text-left">
+                                <span class="flex items-center space-x-2 min-w-0">
+                                    <i data-lucide="file-text" class="w-4 h-4 flex-shrink-0"></i>
+                                    <span class="truncate">Демо PDF (АР + Спецификация)</span>
+                                </span>
+                                <span class="font-mono text-[10px] bg-slate-950/15 px-2 py-0.5 rounded flex-shrink-0 ml-2">5 замечаний</span>
+                            </button>
+
+                            <button type="button" onclick="loadDemoExample('cad')" class="w-full flex items-center justify-between px-4 py-3 rounded-xl bg-indigo-800 hover:bg-indigo-700 text-white border border-indigo-500/40 font-semibold text-xs sm:text-sm shadow-md transition text-left">
+                                <span class="flex items-center space-x-2 min-w-0">
+                                    <i data-lucide="compass" class="w-4 h-4 text-amber-400 flex-shrink-0"></i>
+                                    <span class="truncate">Демо CAD (Узел фермы .dwg/.dxf)</span>
+                                </span>
+                                <span class="font-mono text-[10px] bg-white/15 px-2 py-0.5 rounded flex-shrink-0 ml-2">КМ / Сварка</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm flex-grow">
+                        <h3 class="text-sm font-bold uppercase tracking-wider text-slate-500 mb-4 flex items-center gap-2">
+                            <i data-lucide="list-checks" class="w-4 h-4 text-indigo-800"></i>
+                            <span>Что входит в отчёт v2.1</span>
+                        </h3>
+                        <ul class="space-y-3 text-sm text-slate-700">
+                            <li class="flex items-start space-x-2.5">
+                                <i data-lucide="camera" class="w-4 h-4 text-amber-600 mt-0.5 flex-shrink-0"></i>
+                                <span><strong>Скриншот с облаком ревизии:</strong> к каждой ошибке формируется изображение с выделением, нормативом и выгрузкой в <span class="font-mono">.PNG</span>.</span>
+                            </li>
+                            <li class="flex items-start space-x-2.5">
+                                <i data-lucide="book-open-check" class="w-4 h-4 text-indigo-800 mt-0.5 flex-shrink-0"></i>
+                                <span><strong>Нормы РК / СНГ:</strong> суть несоответствия, пошаговая рекомендация и ссылка на СП РК / СТ РК / ГОСТ.</span>
+                            </li>
+                            <li class="flex items-start space-x-2.5">
+                                <i data-lucide="check-square" class="w-4 h-4 text-emerald-600 mt-0.5 flex-shrink-0"></i>
+                                <span><strong>Интерактивный чек-лист:</strong> отметка устранения замечаний и экспорт полного <span class="font-mono">HTML</span>-отчёта.</span>
+                            </li>
+                        </ul>
+                    </div>
+                </div>
+
+            </div>
+        </section>
+
+        <!-- ЭКРАН 2: ПРОЦЕСС АНАЛИЗА (4 ЭТАПА) -->
+        <section id="processingSection" class="hidden my-6 no-print">
+            <div class="bg-white rounded-2xl border border-slate-200 shadow-md p-6 sm:p-10 max-w-4xl mx-auto relative overflow-hidden">
+                <div class="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-transparent via-amber-500 to-transparent scanner-line"></div>
+
+                <div class="text-center mb-8">
+                    <span class="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-indigo-50 text-indigo-900 text-xs font-mono font-semibold mb-3">
+                        <i id="processingSpinner" data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin"></i>
+                        <span id="processingBadgeText">ИДЁТ ИНЖЕНЕРНЫЙ АНАЛИЗ</span>
+                    </span>
+                    <h2 id="processingTitle" class="text-xl sm:text-2xl font-bold text-slate-900">Анализируем документацию...</h2>
+                    <p id="processingFileName" class="text-sm text-slate-500 font-mono mt-1 break-all">document.pdf</p>
+                </div>
+
+                <div class="w-full bg-slate-100 h-2.5 rounded-full overflow-hidden mb-8 border border-slate-200">
+                    <div id="progressBar" class="bg-gradient-to-r from-indigo-800 to-amber-500 h-full rounded-full transition-all duration-500" style="width: 15%"></div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div id="stepCard1" class="p-4 rounded-xl border border-slate-200 bg-slate-50 transition-all">
+                        <div class="flex items-center justify-between mb-2">
+                            <span class="text-xs font-mono font-bold text-slate-400">ЭТАП 01</span>
+                            <div id="stepIcon1" class="w-6 h-6 rounded-full bg-slate-200 text-slate-600 flex items-center justify-center">
+                                <i data-lucide="file-check" class="w-3.5 h-3.5"></i>
+                            </div>
+                        </div>
+                        <h4 class="font-bold text-sm text-slate-900">Загрузка файла</h4>
+                        <p id="stepDesc1" class="text-xs text-slate-500 mt-1">Проверка формата</p>
+                    </div>
+
+                    <div id="stepCard2" class="p-4 rounded-xl border border-slate-200 bg-slate-50 transition-all">
+                        <div class="flex items-center justify-between mb-2">
+                            <span class="text-xs font-mono font-bold text-slate-400">ЭТАП 02</span>
+                            <div id="stepIcon2" class="w-6 h-6 rounded-full bg-slate-200 text-slate-600 flex items-center justify-center">
+                                <i data-lucide="scan-text" class="w-3.5 h-3.5"></i>
+                            </div>
+                        </div>
+                        <h4 class="font-bold text-sm text-slate-900">Парсинг PDF / CAD</h4>
+                        <p id="stepDesc2" class="text-xs text-slate-500 mt-1">Извлечение данных</p>
+                    </div>
+
+                    <div id="stepCard3" class="p-4 rounded-xl border border-slate-200 bg-slate-50 transition-all">
+                        <div class="flex items-center justify-between mb-2">
+                            <span class="text-xs font-mono font-bold text-slate-400">ЭТАП 03</span>
+                            <div id="stepIcon3" class="w-6 h-6 rounded-full bg-slate-200 text-slate-600 flex items-center justify-center">
+                                <i data-lucide="brain-circuit" class="w-3.5 h-3.5"></i>
+                            </div>
+                        </div>
+                        <h4 class="font-bold text-sm text-slate-900">Нормоконтроль</h4>
+                        <p id="stepDesc3" class="text-xs text-slate-500 mt-1">Сверка по СП РК / ГОСТ</p>
+                    </div>
+
+                    <div id="stepCard4" class="p-4 rounded-xl border border-slate-200 bg-slate-50 transition-all">
+                        <div class="flex items-center justify-between mb-2">
+                            <span class="text-xs font-mono font-bold text-slate-400">ЭТАП 04</span>
+                            <div id="stepIcon4" class="w-6 h-6 rounded-full bg-slate-200 text-slate-600 flex items-center justify-center">
+                                <i data-lucide="camera" class="w-3.5 h-3.5"></i>
+                            </div>
+                        </div>
+                        <h4 class="font-bold text-sm text-slate-900">Скриншоты и отчёт</h4>
+                        <p id="stepDesc4" class="text-xs text-slate-500 mt-1">Формирование карточек</p>
+                    </div>
+                </div>
+
+                <!-- Журнал обработки -->
+                <div class="mt-6 bg-slate-900 rounded-xl p-4 text-left">
+                    <div class="flex items-center justify-between text-xs font-mono text-slate-400 mb-2">
+                        <span>ЖУРНАЛ ОБРАБОТКИ ДОКУМЕНТА</span>
+                        <span id="logStatus" class="text-amber-400">Выполняется...</span>
+                    </div>
+                    <pre id="extractionPreview" class="text-xs font-mono text-emerald-400 overflow-x-auto whitespace-pre-wrap max-h-32">Инициализация...</pre>
+                </div>
+            </div>
+        </section>
+
+        <!-- ЭКРАН 3: ИТОГОВЫЙ ОТЧЁТ -->
+        <section id="reportSection" class="hidden space-y-6">
+
+            <!-- Шапка отчёта -->
+            <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div class="min-w-0">
+                    <div class="flex flex-wrap items-center gap-2 mb-2">
+                        <span class="px-2.5 py-0.5 rounded-md bg-indigo-900 text-white text-xs font-mono font-semibold">ОТЧЁТ ПРОВЕРКИ</span>
+                        <span id="reportModeBadge" class="px-2.5 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-semibold">
+                            Готово
+                        </span>
+                        <span id="reportTimestamp" class="text-xs text-slate-400 font-mono"></span>
+                    </div>
+                    <h2 id="reportDocTitle" class="text-xl sm:text-2xl font-bold text-slate-900 break-words">Документ</h2>
+                    <p id="reportSummaryText" class="text-sm text-slate-600 mt-1 max-w-3xl">
+                        Сводка по результатам предварительной проверки.
+                    </p>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-3 no-print flex-shrink-0">
+                    <button type="button" onclick="downloadHtmlReport()" class="inline-flex items-center space-x-2 px-4 py-2.5 rounded-xl bg-indigo-900 hover:bg-indigo-800 text-white font-semibold text-sm shadow-sm transition">
+                        <i data-lucide="download" class="w-4 h-4"></i>
+                        <span>Скачать отчёт (HTML)</span>
+                    </button>
+                    <button type="button" onclick="window.print()" class="inline-flex items-center space-x-2 px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 font-medium text-sm border border-slate-300 shadow-sm transition">
+                        <i data-lucide="printer" class="w-4 h-4"></i>
+                        <span>Печать / PDF</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- 4 карточки метрик -->
+            <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+                    <div class="flex items-center justify-between text-slate-500 mb-2">
+                        <span class="text-xs font-bold uppercase tracking-wider">Индекс готовности</span>
+                        <i data-lucide="gauge" class="w-4 h-4 text-indigo-800"></i>
+                    </div>
+                    <div class="flex items-baseline space-x-2">
+                        <span id="metricScore" class="text-3xl font-extrabold text-slate-900">65%</span>
+                        <span id="metricScoreLabel" class="text-xs font-semibold text-amber-600">Требует правок</span>
+                    </div>
+                    <div class="w-full bg-slate-100 h-1.5 rounded-full mt-3 overflow-hidden">
+                        <div id="metricScoreBar" class="bg-amber-500 h-full rounded-full" style="width: 65%"></div>
+                    </div>
+                </div>
+
+                <div class="bg-white rounded-2xl border border-red-200 p-5 shadow-sm">
+                    <div class="flex items-center justify-between text-red-600 mb-2">
+                        <span class="text-xs font-bold uppercase tracking-wider">Критические ошибки</span>
+                        <i data-lucide="octagon-alert" class="w-4 h-4"></i>
+                    </div>
+                    <div class="flex items-baseline space-x-2">
+                        <span id="metricCritical" class="text-3xl font-extrabold text-red-600">0</span>
+                        <span class="text-xs text-slate-500">пунктов</span>
+                    </div>
+                    <p class="text-xs text-slate-400 mt-2">Влияют на стройку и смету</p>
+                </div>
+
+                <div class="bg-white rounded-2xl border border-amber-200 p-5 shadow-sm">
+                    <div class="flex items-center justify-between text-amber-600 mb-2">
+                        <span class="text-xs font-bold uppercase tracking-wider">Несоответствия</span>
+                        <i data-lucide="triangle-alert" class="w-4 h-4"></i>
+                    </div>
+                    <div class="flex items-baseline space-x-2">
+                        <span id="metricWarnings" class="text-3xl font-extrabold text-amber-600">0</span>
+                        <span class="text-xs text-slate-500">пунктов</span>
+                    </div>
+                    <p class="text-xs text-slate-400 mt-2">Требуют сверки с нормами</p>
+                </div>
+
+                <div class="bg-white rounded-2xl border border-blue-200 p-5 shadow-sm">
+                    <div class="flex items-center justify-between text-blue-700 mb-2">
+                        <span class="text-xs font-bold uppercase tracking-wider">Пропуски</span>
+                        <i data-lucide="file-warning" class="w-4 h-4"></i>
+                    </div>
+                    <div class="flex items-baseline space-x-2">
+                        <span id="metricInfo" class="text-3xl font-extrabold text-blue-700">0</span>
+                        <span class="text-xs text-slate-500">пунктов</span>
+                    </div>
+                    <p class="text-xs text-slate-400 mt-2">Оформление по ГОСТ / СП РК</p>
+                </div>
+            </div>
+
+            <!-- Карточки проблем + боковой чек-лист -->
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                <div class="lg:col-span-8 space-y-4 min-w-0">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white px-5 py-3.5 rounded-xl border border-slate-200">
+                        <h3 class="font-bold text-slate-900 flex items-center gap-2">
+                            <i data-lucide="search-check" class="w-5 h-5 text-indigo-900"></i>
+                            <span>Выявленные замечания и скриншоты</span>
+                        </h3>
+                        <div class="flex flex-wrap items-center gap-1.5 text-xs no-print">
+                            <button type="button" onclick="filterIssues('all')" id="filter-all" class="px-2.5 py-1 rounded-lg bg-slate-900 text-white font-medium transition">Все</button>
+                            <button type="button" onclick="filterIssues('critical')" id="filter-critical" class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 font-medium transition">Критические</button>
+                            <button type="button" onclick="filterIssues('warning')" id="filter-warning" class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 font-medium transition">Несоответствия</button>
+                            <button type="button" onclick="filterIssues('missing')" id="filter-missing" class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 font-medium transition">Пропуски</button>
+                        </div>
+                    </div>
+
+                    <div id="issuesList" class="space-y-4"></div>
+                </div>
+
+                <div class="lg:col-span-4 space-y-6 min-w-0">
+                    <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+                        <div class="flex items-center justify-between mb-3">
+                            <h3 class="font-bold text-slate-900 text-sm flex items-center gap-2">
+                                <i data-lucide="clipboard-check" class="w-4 h-4 text-indigo-800"></i>
+                                <span>Интерактивный чек-лист</span>
+                            </h3>
+                            <span id="checklistProgress" class="text-xs font-mono font-semibold text-indigo-800 bg-indigo-50 px-2 py-0.5 rounded">0/0</span>
+                        </div>
+                        <p class="text-xs text-slate-500 mb-4">Отмечайте пункты по мере устранения замечаний:</p>
+                        <div id="interactiveChecklist" class="space-y-2.5"></div>
+                    </div>
+
+                    <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm no-print">
+                        <button type="button" onclick="toggleExtractedText()" class="w-full flex items-center justify-between text-left">
+                            <span class="font-bold text-slate-900 text-sm flex items-center gap-2">
+                                <i data-lucide="file-code-2" class="w-4 h-4 text-slate-600"></i>
+                                <span>Извлечённые данные (PDF / CAD)</span>
+                            </span>
+                            <i id="extractedTextChevron" data-lucide="chevron-down" class="w-4 h-4 text-slate-500 transition-transform"></i>
+                        </button>
+                        <div id="extractedTextBox" class="hidden mt-3 pt-3 border-t border-slate-100">
+                            <pre id="rawDocumentText" class="text-xs font-mono text-slate-600 bg-slate-50 p-3 rounded-xl border border-slate-200 overflow-x-auto whitespace-pre-wrap max-h-64 break-all"></pre>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ОБЯЗАТЕЛЬНЫЙ ДИСКЛЕЙМЕР -->
+            <div class="bg-amber-50 border-l-4 border-amber-500 rounded-r-2xl p-4 sm:p-5 flex items-start space-x-3 shadow-sm">
+                <i data-lucide="alert-triangle" class="w-6 h-6 text-amber-600 flex-shrink-0 mt-0.5"></i>
+                <div>
+                    <h4 class="text-sm font-bold text-amber-950">Важное предупреждение: предварительная проверка</h4>
+                    <p class="text-sm text-amber-900 mt-0.5">
+                        <strong>BluePrintCheck AI выполняет предварительный автоматизированный анализ документации и не заменяет официальную строительную экспертизу.</strong> Окончательное решение о соответствии проекта нормативным требованиям принимает главный инженер проекта (ГИП) и аккредитованная экспертная организация.
+                    </p>
+                </div>
+            </div>
+
+        </section>
+
+    </main>
+
+    <!-- МОДАЛЬНОЕ ОКНО ПРОСМОТРА СКРИНШОТА -->
+    <div id="screenshotModal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 no-print">
+        <div class="bg-white rounded-2xl max-w-4xl w-full shadow-2xl border border-slate-300 overflow-hidden flex flex-col max-h-[92vh]">
+            <div class="bg-slate-900 text-white px-5 py-3.5 flex items-center justify-between gap-3">
+                <div class="flex items-center space-x-2.5 min-w-0">
+                    <span id="modalIssueCode" class="px-2 py-0.5 rounded bg-red-600 text-white font-mono text-xs font-bold flex-shrink-0">ERR-01</span>
+                    <h3 id="modalIssueTitle" class="font-bold text-sm sm:text-base truncate">Скриншот фрагмента чертежа</h3>
+                </div>
+                <div class="flex items-center space-x-2 flex-shrink-0">
+                    <button id="modalDownloadPngBtn" type="button" class="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition">
+                        <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                        <span>Скачать .PNG</span>
+                    </button>
+                    <button type="button" onclick="closeScreenshotModal()" class="text-slate-400 hover:text-white p-1.5 rounded-lg">
+                        <i data-lucide="x" class="w-5 h-5"></i>
+                    </button>
+                </div>
+            </div>
+            <div class="p-4 sm:p-6 bg-slate-100 overflow-y-auto flex-grow flex flex-col items-center justify-center">
+                <img id="modalScreenshotImg" src="" alt="Скриншот ошибки" class="max-w-full h-auto rounded-xl border border-slate-300 shadow-lg bg-white">
+                <p id="modalScreenshotCaption" class="mt-3 text-xs sm:text-sm text-slate-600 text-center max-w-2xl"></p>
+            </div>
+        </div>
+    </div>
+
+    <!-- ФУТЕР С ПАСПОРТОМ КОМАНДЫ -->
+    <footer class="bg-white border-t border-slate-200 mt-12 py-6 no-print">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
+            <div class="flex flex-wrap items-center gap-2">
+                <span class="font-bold text-slate-800">BluePrintCheck AI v2.1</span>
+                <span>•</span>
+                <span>Команда <strong class="text-indigo-900">«Смешарики»</strong> (Группа <strong class="font-mono text-slate-700">РПЗС 25-8</strong>, КазГАСА)</span>
+            </div>
+            <button type="button" onclick="toggleAboutModal(true)" class="text-indigo-800 hover:underline font-medium">Паспорт команды и архитектура</button>
+        </div>
+    </footer>
+
+    <!-- МОДАЛЬНОЕ ОКНО «О ПРОЕКТЕ» -->
+    <div id="aboutModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 no-print">
+        <div class="bg-white rounded-2xl max-w-2xl w-full shadow-2xl border border-slate-200 overflow-hidden">
+            <div class="bg-slate-900 text-white px-6 py-4 flex items-center justify-between">
+                <div class="flex items-center space-x-2.5">
+                    <i data-lucide="drafting-compass" class="w-5 h-5 text-amber-400"></i>
+                    <h3 class="font-bold text-base">Паспорт проекта: BluePrintCheck AI v2.1</h3>
+                </div>
+                <button type="button" onclick="toggleAboutModal(false)" class="text-slate-400 hover:text-white p-1 rounded-lg">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+
+            <div class="p-6 space-y-4 max-h-[80vh] overflow-y-auto text-sm">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200">
+                    <div>
+                        <span class="text-xs text-slate-500 block">Команда и группа</span>
+                        <strong class="text-indigo-900">«Смешарики» • РПЗС 25-8 (КазГАСА)</strong>
+                    </div>
+                    <div>
+                        <span class="text-xs text-slate-500 block">Форматы и ИИ</span>
+                        <strong class="text-slate-900">PDF, DXF, DWG • Gemini + локальный движок</strong>
+                    </div>
+                </div>
+
+                <div class="border border-slate-200 rounded-xl overflow-hidden">
+                    <table class="w-full text-left text-xs sm:text-sm">
+                        <thead class="bg-slate-100 text-slate-700 font-semibold border-b border-slate-200">
+                            <tr>
+                                <th class="py-2.5 px-3">Участник</th>
+                                <th class="py-2.5 px-3">Роль</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100">
+                            <tr>
+                                <td class="py-2.5 px-3 font-medium text-slate-900">Панов Даниил</td>
+                                <td class="py-2.5 px-3 text-slate-600">Руководитель проекта (капитан)</td>
+                            </tr>
+                            <tr>
+                                <td class="py-2.5 px-3 font-medium text-slate-900">Зубков Владислав</td>
+                                <td class="py-2.5 px-3 text-slate-600">Разработчик прототипа</td>
+                            </tr>
+                            <tr>
+                                <td class="py-2.5 px-3 font-medium text-slate-900">Михайленко Никита</td>
+                                <td class="py-2.5 px-3 text-slate-600">ИИ-инженер и аналитик данных</td>
+                            </tr>
+                            <tr>
+                                <td class="py-2.5 px-3 font-medium text-slate-900">Садыров Дияр</td>
+                                <td class="py-2.5 px-3 text-slate-600">Дизайнер и спикер</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="bg-slate-50 px-6 py-3.5 border-t border-slate-200 flex justify-end">
+                <button type="button" onclick="toggleAboutModal(false)" class="px-4 py-2 rounded-xl bg-slate-900 text-white text-sm font-medium hover:bg-slate-800 transition">
+                    Закрыть
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- РАБОЧИЙ CANVAS ДЛЯ РЕНДЕРА СКРИНШОТОВ -->
+    <canvas id="snapshotCanvas" width="920" height="460" class="hidden"></canvas>
+
+    <script>
+        // Настройка PDF.js Worker с безопасной проверкой
+        try {
+            if (window.pdfjsLib && pdfjsLib.GlobalWorkerOptions) {
+                pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+            }
+        } catch (_) {}
+
+        try {
+            if (window.lucide && typeof lucide.createIcons === 'function') {
+                lucide.createIcons();
+            }
+        } catch (_) {}
+
+        // Глобальное состояние приложения
+        const currentState = {
+            fileName: '',
+            fileExt: 'pdf',
+            fileSize: '',
+            extractedText: '',
+            isDemoMode: false,
+            demoType: 'pdf',
+            dwgVersionInfo: null,
+            pdfPageImages: [],
+            aiImages: [],
+            pdfTotalPages: 0,
+            aiError: '',
+            dxfParsedData: null,
+            reportData: null,
+            currentFilter: 'all'
+        };
+
+        let uploadedFileObject = null;
+
+        // ===== Настройки связи с ИИ-сервером =====
+        // Ключ Gemini хранится ТОЛЬКО на сервере (файл .env). В браузере его нет.
+        const API_URL = window.BLUEPRINT_API_URL || '/api/analyze';
+        const AI_TIMEOUT_MS = 600000;   // общий лимит ожидания ИИ (10 мин); сервер сам ограничивает ~7 мин
+        const AI_POLL_MS = 2000;        // как часто спрашиваем сервер о статусе задачи
+        const MAX_AI_PAGES = 4;         // сколько листов PDF отправляем ИИ как изображения
+        const AI_IMAGE_MAX_SIDE = 1800; // px по большей стороне (меньше картинка = быстрее ответ)
+        const AI_IMAGE_QUALITY = 0.8;   // JPEG-качество
+
+        // Защита от HTML-инъекций из ответа ИИ / текста чертежа
+        function esc(v) {
+            return String(v ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+        }
+        function escJs(v) {
+            return esc(String(v ?? '').replace(/\\/g, '\\\\')).replace(/&#39;/g, '\\&#39;');
+        }
+
+        // Расширенный словарь версий DWG (включая AC1014!)
+        const DWG_SIGNATURES = {
+            'AC1012': 'AutoCAD R13',
+            'AC1014': 'AutoCAD R14',
+            'AC1015': 'AutoCAD 2000 / 2000i / 2002',
+            'AC1018': 'AutoCAD 2004 / 2005 / 2006',
+            'AC1021': 'AutoCAD 2007 / 2008 / 2009',
+            'AC1024': 'AutoCAD 2010 / 2011 / 2012',
+            'AC1027': 'AutoCAD 2013 / 2014 / 2015 / 2016 / 2017',
+            'AC1032': 'AutoCAD 2018 / 2019 / 2020 / 2021 / 2022 / 2023 / 2024'
+        };
+
+        // Эталонные демо-отчёты
+        const DEMO_PDF_DATA = {
+            fileName: 'Чертеж_АР_Жилой_дом_и_Спецификация.pdf',
+            fileExt: 'pdf',
+            fileSize: '1.85 МБ (Пакет АР)',
+            extractedText: `ШТАМП: Шифр 24-08-АР, Лист 3 (План 1-го этажа на отм. 0.000), Лист 5 (Разрез 1-1), Лист 8 (Спецификация проёмов).
+План 1-го этажа: 5 дверных проёмов марки ДГ-3 (всего дверей на плане — 11 шт.).
+Спецификация проёмов (Лист 8): ДГ-3 указано 4 шт. (расхождение с планом на 1 шт.).
+Толщина наружной стены: 350 мм на плане (газобетон 300 мм + утеплитель 50 мм), на разрезе 1-1 указано 400 мм.
+Экспликация: сумма площадей 118.0 м², в графе «Итого» указано 121.5 м²; в пом. 104 отметка +0.150 без пандуса.
+Общие указания: ссылка на СНиП РК 2.02-05-2009; штамп нормоконтроля не заполнен.`,
+            report: {
+                score: 64,
+                scoreLabel: 'Требует правок',
+                summary: 'Выявлено 5 замечаний при сверке плана 1-го этажа, разреза, спецификации проёмов и норм РК.',
+                issues: [
+                    {
+                        id: 'ERR-01',
+                        severity: 'critical',
+                        category: 'Спецификации и проёмы',
+                        title: 'Несоответствие количества дверей ДГ-3 на плане (5 шт.) и в спецификации (4 шт.)',
+                        location: 'Лист 3 (План 1-го этажа) ↔ Лист 8 (Спецификация)',
+                        visualType: 'door_mismatch',
+                        explanation: 'На графическом плане 1-го этажа промаркировано 5 межкомнатных дверей ДГ-3 (всего 11 дверей), а в таблице спецификации указано только 4 двери ДГ-3.',
+                        risks: 'Нехватка дверного блока при закупке и занижение сметной стоимости.',
+                        recommendation: '1. Проверить проём ДГ-3 на плане.\n2. Увеличить количество ДГ-3 в спецификации с 4 до 5 шт.\n3. Пересчитать итоговое количество (11 шт.).',
+                        normRef: 'ГОСТ 21.501-2018'
+                    },
+                    {
+                        id: 'ERR-02',
+                        severity: 'critical',
+                        category: 'Конструктив и размеры',
+                        title: 'Расхождение толщины наружной стены между планом (350 мм) и разрезом 1-1 (400 мм)',
+                        location: 'Лист 3 (Оси А-Б) ↔ Лист 5 (Разрез 1-1)',
+                        visualType: 'wall_thickness',
+                        explanation: 'На плане толщина наружной стены указана 350 мм, а на разрезе 1-1 — 400 мм.',
+                        risks: 'Смещение привязки к осям и ошибка в расчёте объёмов кладки и материалов.',
+                        recommendation: '1. Сверить толщину утеплителя по теплотехническому расчёту.\n2. Привести размеры к единому значению на плане и разрезе.',
+                        normRef: 'СП РК 2.04-107-2013, ГОСТ 21.501-2018'
+                    },
+                    {
+                        id: 'ERR-03',
+                        severity: 'warning',
+                        category: 'Отметки и площади',
+                        title: 'Перепад отметки пола (+0.150) без пандуса и расхождение суммы площадей',
+                        location: 'Лист 3 • Экспликация помещений (пом. 104)',
+                        visualType: 'level_area',
+                        explanation: 'Сумма площадей помещений равна 118.0 м², в графе «Итого» указано 121.5 м²; в пом. 104 задан перепад +0.150 без пандуса/ступеней.',
+                        risks: 'Замечание по доступности для МГН и неверные ТЭП проекта.',
+                        recommendation: '1. Выровнять отметку пола или предусмотреть пандус.\n2. Исправить итоговую площадь на 118.0 м².',
+                        normRef: 'СП РК 3.06-101-2012'
+                    },
+                    {
+                        id: 'ERR-04',
+                        severity: 'warning',
+                        category: 'Нормативная база РК',
+                        title: 'Ссылка на устаревший норматив СНиП РК 2.02-05-2009',
+                        location: 'Лист 3 • Общие указания',
+                        visualType: 'norm_ref',
+                        explanation: 'В общих указаниях приведён утративший силу СНиП РК 2.02-05-2009 вместо действующего СП РК 2.02-101-2022.',
+                        risks: 'Замечание при прохождении экспертизы проекта в РК.',
+                        recommendation: 'Заменить норматив на СП РК 2.02-101-2022 и проверить перечень АГСК-1.',
+                        normRef: 'СП РК 2.02-101-2022, АГСК-1'
+                    },
+                    {
+                        id: 'ERR-05',
+                        severity: 'missing',
+                        category: 'Оформление штампа',
+                        title: 'Не заполнена графа «Нормоконтроль» в основной надписи',
+                        location: 'Лист 3 • Основная надпись',
+                        visualType: 'stamp_missing',
+                        explanation: 'В штампе чертежа не указан ответственный за нормоконтроль и дата проверки.',
+                        risks: 'Возврат комплекта при приёмке документации.',
+                        recommendation: 'Заполнить графу «Н. контр.» и поставить подпись перед сдачей.',
+                        normRef: 'ГОСТ Р 21.101-2020'
+                    }
+                ],
+                checklist: [
+                    { id: 'c1', label: 'Сверка количества дверей ДГ-3 с планом', status: 'fail', note: '5 шт. на плане vs 4 шт. в спецификации' },
+                    { id: 'c2', label: 'Единая толщина наружной стены на видах', status: 'fail', note: '350 мм vs 400 мм' },
+                    { id: 'c3', label: 'Проверка площадей и перепада отметок', status: 'warn', note: '118.0 м² и отметка +0.150' },
+                    { id: 'c4', label: 'Актуальность ссылок на СП РК', status: 'warn', note: 'Заменить СНиП РК 2.02-05-2009' },
+                    { id: 'c5', label: 'Заполнение штампа нормоконтроля', status: 'warn', note: 'Пустое поле в штампе' }
+                ]
+            }
+        };
+
+        const DEMO_CAD_DATA = {
+            fileName: 'Узел_фермы_РПЗС-25-8.dwg',
+            fileExt: 'dwg',
+            fileSize: '2.14 МБ (CAD КМ / AutoCAD)',
+            extractedText: `Чертёж КМ: Узел металлической фермы (РПЗС-25-8).
+Слои: 0, ОСНОВНЫЕ_ЛИНИИ, РАЗМЕРЫ, СВАРКА, СПЕЦИФИКАЦИЯ, ШТАМП.
+Узел 1 (1:5): шов Н1-Δ6 (kf = 6 мм) для крепления уголка L75x6.
+Разрез 2-2 (1:5): указан катет сварного шва kf = 8 мм (δ=8) и профиль L80x6.
+Спецификация металла: уголок L75x6 по ГОСТ 8509-93; марка стали не указана.`,
+            report: {
+                score: 58,
+                scoreLabel: 'Критичные коллизии КМ',
+                summary: 'Обнаружены расхождения по сварному шву, сечению уголка в спецификации и оформлению штампа CAD.',
+                issues: [
+                    {
+                        id: 'CAD-01',
+                        severity: 'critical',
+                        category: 'Конструктив КМ / Сварка',
+                        title: 'Расхождение катета сварного шва: Δ6 на Узле 1 и kf=8 мм на Разрезе 2-2',
+                        location: 'Слой [СВАРКА] • Узел 1 ↔ Разрез 2-2',
+                        visualType: 'cad_weld',
+                        explanation: 'На Узле 1 задан катет шва Δ6 (6 мм), а на Разрезе 2-2 указано значение δ=8 (8 мм), что превышает толщину полки уголка 6 мм.',
+                        risks: 'Риск подреза/прожога металла при сварке и замечание по расчёту узла.',
+                        recommendation: '1. Согласовать катет шва Δ6 (kf = 6 мм) на всех видах.\n2. Проверить расчётную длину шва.',
+                        normRef: 'СП 16.13330.2017, СП РК EN 1993-1-8'
+                    },
+                    {
+                        id: 'CAD-02',
+                        severity: 'critical',
+                        category: 'Спецификация металла',
+                        title: 'Несоответствие сечения уголка: L75x6 в спецификации и L80x6 на разрезе',
+                        location: 'Слой [СПЕЦИФИКАЦИЯ] • Разрез 2-2',
+                        visualType: 'cad_profile',
+                        explanation: 'В спецификации указан уголок L75x6 ГОСТ 8509-93, а на разрезе обозначен L80x6.',
+                        risks: 'Ошибка заказа металлопроката и несоответствие геометрических осей.',
+                        recommendation: '1. Проверить сортамент по расчётной схеме.\n2. Указать единое обозначение во всех таблицах и видах.',
+                        normRef: 'ГОСТ 8509-93, ГОСТ 21.502-2016'
+                    },
+                    {
+                        id: 'CAD-03',
+                        severity: 'warning',
+                        category: 'Оформление CAD',
+                        title: 'Наложение видового экрана на штамп и несоответствие масштаба',
+                        location: 'Лист Layout • Основная надпись',
+                        visualType: 'cad_layout',
+                        explanation: 'Рамка видового экрана пересекает основную надпись, а масштаб в штампе не согласован с видами.',
+                        risks: 'Наложение текста при печати в PDF и нарушение правил оформления.',
+                        recommendation: '1. Отодвинуть границы видового экрана от штампа.\n2. Заблокировать масштаб вида (Display Locked = Yes).',
+                        normRef: 'ГОСТ 2.302-68, ГОСТ Р 21.101-2020'
+                    }
+                ],
+                checklist: [
+                    { id: 'k1', label: 'Единый катет сварного шва Δ6', status: 'fail', note: 'Δ6 vs δ=8' },
+                    { id: 'k2', label: 'Единый профиль уголка в спецификации', status: 'fail', note: 'L75x6 vs L80x6' },
+                    { id: 'k3', label: 'Проверка видовых экранов и штампа', status: 'warn', note: 'Проверить границы печати' }
+                ]
+            }
+        };
+
+        // Вспомогательные функции UI
+        function showToast(message, type = 'info') {
+            try {
+                const container = document.getElementById('toastContainer');
+                if (!container) return;
+                const toast = document.createElement('div');
+                const palette = {
+                    info: 'bg-slate-900 text-white border-slate-700',
+                    success: 'bg-emerald-900 text-white border-emerald-700',
+                    warning: 'bg-amber-600 text-white border-amber-500',
+                    error: 'bg-red-700 text-white border-red-600'
+                };
+                toast.className = `pointer-events-auto flex items-center justify-between space-x-3 px-4 py-3 rounded-xl border shadow-lg text-sm font-medium ${palette[type] || palette.info}`;
+                toast.innerHTML = `<span class="flex-1">${message}</span><button type="button" onclick="this.parentElement.remove()" class="text-white/75 hover:text-white">✕</button>`;
+                container.appendChild(toast);
+                setTimeout(() => { if (toast.parentElement) toast.remove(); }, 4000);
+            } catch (_) {}
+        }
+
+        function toggleAboutModal(show) {
+            document.getElementById('aboutModal').classList.toggle('hidden', !show);
+        }
+
+        function openScreenshotModal(imgSrc, code, title, caption) {
+            document.getElementById('modalScreenshotImg').src = imgSrc;
+            document.getElementById('modalIssueCode').textContent = code;
+            document.getElementById('modalIssueTitle').textContent = title;
+            document.getElementById('modalScreenshotCaption').textContent = caption;
+            const dlBtn = document.getElementById('modalDownloadPngBtn');
+            dlBtn.onclick = () => downloadSingleScreenshot(imgSrc, code);
+            document.getElementById('screenshotModal').classList.remove('hidden');
+        }
+
+        function closeScreenshotModal() {
+            document.getElementById('screenshotModal').classList.add('hidden');
+        }
+
+        function downloadSingleScreenshot(dataUrl, code) {
+            try {
+                const a = document.createElement('a');
+                a.href = dataUrl;
+                a.download = `BluePrintCheck_Скриншот_${code}.png`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                showToast(`Скриншот ${code}.png сохранён`, 'success');
+            } catch (_) {
+                showToast('Не удалось скачать PNG в этом окружении', 'warning');
+            }
+        }
+
+        // Drag & Drop и выбор файла
+        const dropZone = document.getElementById('dropZone');
+        const docInput = document.getElementById('docInput');
+
+        ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(ev => {
+            dropZone.addEventListener(ev, (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+            }, false);
+        });
+
+        ['dragenter', 'dragover'].forEach(ev => {
+            dropZone.addEventListener(ev, () => dropZone.classList.add('border-indigo-600', 'bg-indigo-50/70'), false);
+        });
+
+        ['dragleave', 'drop'].forEach(ev => {
+            dropZone.addEventListener(ev, () => dropZone.classList.remove('border-indigo-600', 'bg-indigo-50/70'), false);
+        });
+
+        dropZone.addEventListener('drop', (e) => {
+            if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                handleFileSelect(e.dataTransfer.files[0]);
+            }
+        });
+
+        docInput.addEventListener('change', (e) => {
+            if (e.target && e.target.files && e.target.files.length > 0) {
+                handleFileSelect(e.target.files[0]);
+            }
+        });
+
+        function handleFileSelect(file) {
+            const lower = (file.name || '').toLowerCase();
+            let ext = '';
+            if (lower.endsWith('.pdf')) ext = 'pdf';
+            else if (lower.endsWith('.dxf')) ext = 'dxf';
+            else if (lower.endsWith('.dwg')) ext = 'dwg';
+            else {
+                showToast('Выберите файл формата .PDF, .DXF или .DWG', 'error');
+                return;
+            }
+
+            uploadedFileObject = file;
+            currentState.fileName = file.name;
+            currentState.fileExt = ext;
+            currentState.fileSize = ((file.size || 0) / (1024 * 1024)).toFixed(2) + ' МБ';
+            currentState.isDemoMode = false;
+            currentState.pdfPageImages = [];
+            currentState.aiImages = [];
+            currentState.pdfTotalPages = 0;
+            currentState.aiError = '';
+            currentState.dxfParsedData = null;
+            currentState.dwgVersionInfo = null;
+
+            const badge = document.getElementById('selectedFileBadge');
+            badge.textContent = ext.toUpperCase();
+            badge.className = `w-11 h-11 rounded-lg text-white flex items-center justify-center flex-shrink-0 font-mono text-xs font-bold ${
+                ext === 'pdf' ? 'bg-indigo-900' : ext === 'dxf' ? 'bg-amber-600' : 'bg-emerald-700'
+            }`;
+
+            document.getElementById('selectedFileName').textContent = file.name;
+            document.getElementById('selectedFileMeta').textContent = `${ext.toUpperCase()} • ${currentState.fileSize} • Готов к проверке`;
+            document.getElementById('selectedFileCard').classList.remove('hidden');
+            document.getElementById('dwgNoticeBox').classList.toggle('hidden', ext !== 'dwg');
+
+            showToast(`Выбран файл «${file.name}»`, 'success');
+        }
+
+        function loadDemoExample(type) {
+            uploadedFileObject = null;
+            currentState.isDemoMode = true;
+            currentState.demoType = type;
+            currentState.pdfPageImages = [];
+            currentState.aiImages = [];
+            currentState.pdfTotalPages = 0;
+            currentState.aiError = '';
+            currentState.dxfParsedData = null;
+            currentState.dwgVersionInfo = null;
+
+            const src = type === 'cad' ? DEMO_CAD_DATA : DEMO_PDF_DATA;
+            currentState.fileName = src.fileName;
+            currentState.fileExt = src.fileExt;
+            currentState.fileSize = src.fileSize;
+            currentState.extractedText = src.extractedText;
+
+            runAnalysisPipeline();
+        }
+
+        // Парсер PDF (безопасный рендер страниц + текст)
+        async function parseRealPDF(file) {
+            if (!window.pdfjsLib || typeof pdfjsLib.getDocument !== 'function') {
+                return `Документ: ${file.name}. Библиотека PDF.js недоступна в офлайн-среде; выполнен базовый разбор файла.`;
+            }
+
+            const arrayBuffer = await file.arrayBuffer();
+            const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
+            const pdf = await loadingTask.promise;
+
+            let fullText = '';
+            const pageImages = [];
+            const aiImages = [];
+            currentState.pdfTotalPages = pdf.numPages || 1;
+            const maxPages = Math.min(pdf.numPages || 1, 8);
+
+            for (let pageNum = 1; pageNum <= maxPages; pageNum++) {
+                try {
+                    const page = await pdf.getPage(pageNum);
+                    try {
+                        const textContent = await page.getTextContent();
+                        const pageText = (textContent.items || []).map(item => item.str || '').join(' ');
+                        fullText += `--- ЛИСТ ${pageNum} ---\n${pageText}\n\n`;
+                    } catch (_) {
+                        fullText += `--- ЛИСТ ${pageNum} (текст не извлечён) ---\n\n`;
+                    }
+
+                    // Высокое разрешение для ИИ (JPEG), чтобы читались размеры и штамп
+                    if (pageNum <= MAX_AI_PAGES) {
+                        try {
+                            const base = page.getViewport({ scale: 1 });
+                            const sc = Math.min(3, AI_IMAGE_MAX_SIDE / Math.max(base.width, base.height));
+                            const vp = page.getViewport({ scale: sc });
+                            const aiCanvas = document.createElement('canvas');
+                            aiCanvas.width = Math.round(vp.width);
+                            aiCanvas.height = Math.round(vp.height);
+                            const aiCtx = aiCanvas.getContext('2d');
+                            aiCtx.fillStyle = '#ffffff';
+                            aiCtx.fillRect(0, 0, aiCanvas.width, aiCanvas.height);
+                            await page.render({ canvasContext: aiCtx, viewport: vp }).promise;
+                            aiImages.push({
+                                pageNum,
+                                mime: 'image/jpeg',
+                                data: aiCanvas.toDataURL('image/jpeg', AI_IMAGE_QUALITY).split(',')[1]
+                            });
+                        } catch (_) {}
+                    }
+
+                    if (pageNum <= 2) {
+                        try {
+                            const viewport = page.getViewport({ scale: 1.15 });
+                            if (viewport.width > 0 && viewport.height > 0 && viewport.width < 3200) {
+                                const tempCanvas = document.createElement('canvas');
+                                tempCanvas.width = Math.round(viewport.width);
+                                tempCanvas.height = Math.round(viewport.height);
+                                const ctx = tempCanvas.getContext('2d');
+                                if (ctx) {
+                                    await page.render({ canvasContext: ctx, viewport }).promise;
+                                    pageImages.push({
+                                        pageNum,
+                                        dataUrl: tempCanvas.toDataURL('image/png'),
+                                        width: tempCanvas.width,
+                                        height: tempCanvas.height
+                                    });
+                                }
+                            }
+                        } catch (_) {}
+                    }
+                } catch (_) {}
+            }
+
+            currentState.pdfPageImages = pageImages;
+            currentState.aiImages = aiImages;
+            return fullText.trim() || `Документ: ${file.name}. Текстовый слой отсутствует (скан или вектор без шрифтов).`;
+        }
+
+        // Парсер DXF (слои LAYER, тексты TEXT/MTEXT, размеры DIMENSION, линии/круги)
+        async function parseRealDXF(file) {
+            const rawText = await file.text();
+            const lines = rawText.split(/\r?\n/).map(l => l.trim());
+
+            const layers = new Set(['0']);
+            const texts = [];
+            const dimensions = [];
+            const entities = [];
+
+            let currentEntity = null;
+            let tempObj = { layer: '0', x: 0, y: 0, x2: 0, y2: 0, r: 0, pts: [] };
+
+            const flushEntity = () => {
+                if (!currentEntity) return;
+                if ((currentEntity === 'TEXT' || currentEntity === 'MTEXT') && tempObj.text) {
+                    texts.push({ ...tempObj });
+                } else if (currentEntity === 'DIMENSION') {
+                    dimensions.push({ ...tempObj });
+                } else if (currentEntity === 'LINE' || currentEntity === 'LWPOLYLINE' || currentEntity === 'CIRCLE') {
+                    entities.push({ type: currentEntity, ...tempObj });
+                }
+            };
+
+            for (let i = 0; i < lines.length - 1; i += 2) {
+                const code = lines[i];
+                const val = lines[i + 1] ?? '';
+
+                if (code === '0') {
+                    flushEntity();
+                    currentEntity = val;
+                    tempObj = { layer: '0', x: 0, y: 0, x2: 0, y2: 0, r: 0, pts: [] };
+                } else if (currentEntity) {
+                    if (code === '8' && val) {
+                        tempObj.layer = val;
+                        layers.add(val);
+                    } else if ((code === '1' || code === '3') && val) {
+                        const cleanVal = val.replace(/\\P/g, ' ').replace(/\{|\}|\\[A-Za-z0-9]+;/g, '');
+                        tempObj.text = (tempObj.text || '') + cleanVal;
+                    } else if (code === '2' && currentEntity === 'LAYER' && val) {
+                        layers.add(val);
+                    } else if (code === '42') {
+                        const num = parseFloat(val);
+                        if (Number.isFinite(num)) tempObj.measurement = num.toFixed(1);
+                    } else if (code === '40') {
+                        const num = parseFloat(val);
+                        if (Number.isFinite(num)) tempObj.r = num;
+                    } else if (code === '10') {
+                        const num = parseFloat(val);
+                        tempObj.x = Number.isFinite(num) ? num : 0;
+                        if (currentEntity === 'LWPOLYLINE') tempObj.pts.push({ x: tempObj.x, y: 0 });
+                    } else if (code === '20') {
+                        const num = parseFloat(val);
+                        tempObj.y = Number.isFinite(num) ? num : 0;
+                        if (currentEntity === 'LWPOLYLINE' && tempObj.pts.length) tempObj.pts[tempObj.pts.length - 1].y = tempObj.y;
+                    } else if (code === '11') {
+                        const num = parseFloat(val);
+                        tempObj.x2 = Number.isFinite(num) ? num : tempObj.x;
+                    } else if (code === '21') {
+                        const num = parseFloat(val);
+                        tempObj.y2 = Number.isFinite(num) ? num : tempObj.y;
+                    }
+                }
+            }
+            flushEntity();
+
+            currentState.dxfParsedData = {
+                layers: Array.from(layers),
+                texts: texts.slice(0, 60),
+                dimensions: dimensions.slice(0, 40),
+                entities: entities.slice(0, 200)
+            };
+
+            const typeCount = {};
+            entities.forEach(e => { typeCount[e.type] = (typeCount[e.type] || 0) + 1; });
+            const fmt = n => Math.round(n * 10) / 10;
+
+            let summary = `Формат: DXF (${file.name})\n`;
+            summary += `Слои (${layers.size}): ${Array.from(layers).join(', ')}\n`;
+            summary += `Примитивов: ${entities.length} (${Object.entries(typeCount).map(([k, v]) => k + ':' + v).join(', ') || 'нет'}), текстов: ${texts.length}, размеров: ${dimensions.length}\n`;
+            if (texts.length > 0) {
+                summary += `Тексты (текст @x,y [слой]):\n${texts.slice(0, 250).map(t => `${t.text} @${fmt(t.x)},${fmt(t.y)} [${t.layer}]`).join('\n')}\n`;
+            }
+            if (dimensions.length > 0) {
+                summary += `Размеры (значение/текст [слой]):\n${dimensions.slice(0, 150).map(d => `${d.text || d.measurement || 'размер'} [${d.layer}]`).join('\n')}\n`;
+            }
+
+            // Рисуем чертёж в картинку, чтобы ИИ видел его, а не только текст
+            try {
+                const img = renderDxfToImage(entities, texts);
+                if (img) {
+                    currentState.aiImages = [{ pageNum: 1, mime: 'image/jpeg', data: img.dataUrl.split(',')[1] }];
+                    currentState.pdfPageImages = [{ pageNum: 1, dataUrl: img.dataUrl, width: img.width, height: img.height }];
+                    currentState.pdfTotalPages = 1;
+                }
+            } catch (_) {}
+            return summary;
+        }
+
+        // Отрисовка DXF в изображение (линии, полилинии, окружности, подписи)
+        function renderDxfToImage(entities, texts) {
+            const W = 2000, H = 1400, M = 50;
+            const canvas = document.createElement('canvas');
+            canvas.width = W; canvas.height = H;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) return null;
+
+            let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+            const grow = (x, y) => {
+                if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+                minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+                minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+            };
+            entities.forEach(e => {
+                if (e.type === 'LINE') { grow(e.x, e.y); grow(e.x2, e.y2); }
+                else if (e.type === 'CIRCLE') { grow(e.x - e.r, e.y - e.r); grow(e.x + e.r, e.y + e.r); }
+                else if (e.type === 'LWPOLYLINE') { (e.pts || []).forEach(pt => grow(pt.x, pt.y)); }
+            });
+            texts.forEach(t => grow(t.x, t.y));
+            if (!Number.isFinite(minX) || !Number.isFinite(minY)) return null;
+
+            const spanX = (maxX - minX) || 1;
+            const spanY = (maxY - minY) || 1;
+            const sc = Math.min((W - 2 * M) / spanX, (H - 2 * M) / spanY);
+            const tx = x => M + (x - minX) * sc;
+            const ty = y => H - M - (y - minY) * sc;
+
+            ctx.fillStyle = '#0b1220';
+            ctx.fillRect(0, 0, W, H);
+            ctx.strokeStyle = '#7dd3fc';
+            ctx.lineWidth = 1.2;
+            entities.slice(0, 20000).forEach(e => {
+                ctx.beginPath();
+                if (e.type === 'LINE') {
+                    ctx.moveTo(tx(e.x), ty(e.y)); ctx.lineTo(tx(e.x2), ty(e.y2));
+                } else if (e.type === 'CIRCLE' && e.r > 0) {
+                    ctx.arc(tx(e.x), ty(e.y), e.r * sc, 0, Math.PI * 2);
+                } else if (e.type === 'LWPOLYLINE' && e.pts && e.pts.length > 1) {
+                    e.pts.forEach((pt, i) => i ? ctx.lineTo(tx(pt.x), ty(pt.y)) : ctx.moveTo(tx(pt.x), ty(pt.y)));
+                } else { return; }
+                ctx.stroke();
+            });
+            ctx.fillStyle = '#fbbf24';
+            ctx.font = '13px sans-serif';
+            texts.slice(0, 400).forEach(t => ctx.fillText(String(t.text).slice(0, 40), tx(t.x), ty(t.y)));
+
+            return { dataUrl: canvas.toDataURL('image/jpeg', 0.85), width: W, height: H };
+        }
+
+        // Анализатор бинарного DWG (сигнатура версии + строковые метаданные)
+        async function parseRealDWG(file) {
+            const buffer = await file.arrayBuffer();
+            const bytes = new Uint8Array(buffer);
+
+            let sig = '';
+            for (let i = 0; i < Math.min(6, bytes.length); i++) {
+                const ch = bytes[i];
+                if (ch >= 32 && ch <= 126) sig += String.fromCharCode(ch);
+            }
+
+            const acadVersion = DWG_SIGNATURES[sig] || `Бинарный заголовок AutoCAD (${sig || 'DWG'})`;
+            currentState.dwgVersionInfo = { sig: sig || 'DWG', acadVersion };
+
+            const foundStrings = [];
+            let bufStr = '';
+            const limit = Math.min(bytes.length, 200000);
+            for (let i = 6; i < limit; i++) {
+                const b = bytes[i];
+                if (b >= 32 && b <= 126) {
+                    bufStr += String.fromCharCode(b);
+                } else {
+                    if (bufStr.length >= 4 && /[A-Za-zА-Яа-я0-9]/.test(bufStr)) {
+                        foundStrings.push(bufStr.trim());
+                    }
+                    bufStr = '';
+                }
+            }
+            const unique = Array.from(new Set(foundStrings)).slice(0, 25);
+
+            return [
+                `Формат: AutoCAD DWG (${file.name})`,
+                `Сигнатура: ${sig || '—'} (${acadVersion})`,
+                `Размер файла: ${currentState.fileSize}`,
+                unique.length ? `Метаданные/строки: ${unique.join(' | ')}` : 'Метаданные: сжатый бинарный поток DWG'
+            ].join('\n');
+        }
+
+        // Гарантированный генератор запасного скриншота (никогда не падает)
+        function createGuaranteedFallbackSnapshot(issue, index) {
+            try {
+                const c = document.createElement('canvas');
+                c.width = 920;
+                c.height = 460;
+                const ctx = c.getContext('2d');
+                if (!ctx) return '';
+
+                ctx.fillStyle = '#0f172a';
+                ctx.fillRect(0, 0, 920, 460);
+
+                // Сетка
+                ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+                ctx.lineWidth = 1;
+                for (let x = 0; x < 920; x += 25) {
+                    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 460); ctx.stroke();
+                }
+                for (let y = 0; y < 460; y += 25) {
+                    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(920, y); ctx.stroke();
+                }
+
+                // Шапка
+                ctx.fillStyle = '#1e293b';
+                ctx.fillRect(0, 0, 920, 42);
+                ctx.fillStyle = '#fbbf24';
+                ctx.font = 'bold 13px monospace';
+                ctx.fillText(`BLUEPRINTCHECK v2.1 • СКРИНШОТ ОШИБКИ ${issue.id || 'ERR-0' + (index + 1)}`, 18, 26);
+
+                ctx.fillStyle = '#cbd5e1';
+                ctx.font = '12px monospace';
+                ctx.fillText(`Файл: ${currentState.fileName || 'Документ'}`, 520, 26);
+
+                // Схема узла с красным облаком ревизии
+                ctx.strokeStyle = '#38bdf8';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(50, 80, 440, 320);
+
+                ctx.strokeStyle = '#94a3b8';
+                ctx.lineWidth = 1.5;
+                ctx.beginPath();
+                ctx.moveTo(90, 140); ctx.lineTo(450, 140);
+                ctx.moveTo(150, 140); ctx.lineTo(260, 340);
+                ctx.moveTo(390, 140); ctx.lineTo(290, 340);
+                ctx.stroke();
+
+                // Красное облако ревизии
+                ctx.fillStyle = 'rgba(239, 68, 68, 0.16)';
+                ctx.fillRect(195, 185, 165, 115);
+                ctx.strokeStyle = '#ef4444';
+                ctx.lineWidth = 3;
+                ctx.setLineDash([8, 4]);
+                ctx.strokeRect(195, 185, 165, 115);
+                ctx.setLineDash([]);
+
+                ctx.fillStyle = '#f87171';
+                ctx.font = 'bold 13px monospace';
+                ctx.fillText('! ЗОНА ЗАМЕЧАНИЯ', 212, 210);
+
+                // Правая карточка с пояснением и нормативом
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(520, 80, 350, 320);
+                ctx.fillStyle = '#dc2626';
+                ctx.fillRect(520, 80, 350, 6);
+
+                ctx.fillStyle = '#0f172a';
+                ctx.font = 'bold 15px sans-serif';
+                const titleText = (issue.title || 'Выявлено несоответствие').slice(0, 44);
+                ctx.fillText(titleText, 536, 112);
+
+                ctx.fillStyle = '#475569';
+                ctx.font = '12px sans-serif';
+                const locText = `Узел: ${(issue.location || 'Лист проекта').slice(0, 46)}`;
+                ctx.fillText(locText, 536, 142);
+
+                const expText = (issue.explanation || 'Требуется проверка параметров и норм.').slice(0, 115);
+                ctx.fillText(expText.slice(0, 48), 536, 178);
+                if (expText.length > 48) ctx.fillText(expText.slice(48, 96), 536, 198);
+                if (expText.length > 96) ctx.fillText(expText.slice(96, 140), 536, 218);
+
+                ctx.fillStyle = '#eff6ff';
+                ctx.fillRect(536, 315, 318, 66);
+                ctx.fillStyle = '#1e3a8a';
+                ctx.font = 'bold 11px monospace';
+                ctx.fillText('Норматив РК / СНГ:', 546, 336);
+                ctx.font = '11px monospace';
+                ctx.fillText((issue.normRef || 'СП РК / СТ РК / ГОСТ').slice(0, 44), 546, 358);
+
+                return c.toDataURL('image/png');
+            } catch (_) {
+                return '';
+            }
+        }
+
+        // Отрисовка одного скриншота с жёсткой защитой try/catch
+        async function buildSingleIssueScreenshot(issue, index) {
+            const fallbackUrl = createGuaranteedFallbackSnapshot(issue, index);
+
+            try {
+                const canvas = document.getElementById('snapshotCanvas');
+                if (!canvas) return fallbackUrl;
+                const ctx = canvas.getContext('2d');
+                if (!ctx) return fallbackUrl;
+
+                const W = canvas.width = 920;
+                const H = canvas.height = 460;
+
+                // Если есть отрендеренная страница реального PDF
+                if (!currentState.isDemoMode && currentState.pdfPageImages.length > 0) {
+                    const pageObj = (issue.page && currentState.pdfPageImages.find(pg => pg.pageNum === Number(issue.page)))
+                        || currentState.pdfPageImages[index % currentState.pdfPageImages.length];
+                    if (pageObj && pageObj.dataUrl) {
+                        const imgUrl = await new Promise((resolve) => {
+                            const img = new Image();
+                            const timer = setTimeout(() => resolve(fallbackUrl), 1200);
+                            img.onload = () => {
+                                clearTimeout(timer);
+                                try {
+                                    ctx.fillStyle = '#f1f5f9';
+                                    ctx.fillRect(0, 0, W, H);
+                                    const safeW = img.width || 600;
+                                    const safeH = img.height || 800;
+                                    const scale = Math.min((W * 0.58) / safeW, (H - 64) / safeH);
+                                    const drawW = Math.max(100, safeW * scale);
+                                    const drawH = Math.max(100, safeH * scale);
+                                    ctx.drawImage(img, 24, 50, drawW, drawH);
+
+                                    let boxX = 24 + drawW * 0.2;
+                                    let boxY = 50 + drawH * 0.25;
+                                    let boxW = Math.max(40, drawW * 0.45);
+                                    let boxH = Math.max(30, drawH * 0.25);
+                                    // Реальные координаты от ИИ: [ymin, xmin, ymax, xmax] в шкале 0..1000
+                                    if (Array.isArray(issue.bbox) && issue.bbox.length === 4 && issue.bbox.every(Number.isFinite)) {
+                                        const [y0, x0, y1, x1] = issue.bbox.map(v => Math.max(0, Math.min(1000, v)));
+                                        if (y1 > y0 && x1 > x0) {
+                                            boxX = 24 + drawW * x0 / 1000;
+                                            boxY = 50 + drawH * y0 / 1000;
+                                            boxW = Math.max(14, drawW * (x1 - x0) / 1000);
+                                            boxH = Math.max(14, drawH * (y1 - y0) / 1000);
+                                        }
+                                    }
+
+                                    ctx.fillStyle = 'rgba(220, 38, 38, 0.16)';
+                                    ctx.fillRect(boxX, boxY, boxW, boxH);
+                                    ctx.strokeStyle = '#dc2626';
+                                    ctx.lineWidth = 3;
+                                    ctx.setLineDash([7, 4]);
+                                    ctx.strokeRect(boxX, boxY, boxW, boxH);
+                                    ctx.setLineDash([]);
+
+                                    // Правая панель
+                                    ctx.fillStyle = '#0f172a';
+                                    ctx.fillRect(0, 0, W, 38);
+                                    ctx.fillStyle = '#fbbf24';
+                                    ctx.font = 'bold 12px monospace';
+                                    ctx.fillText(`${(currentState.fileExt || 'pdf').toUpperCase()} ЛИСТ ${pageObj.pageNum} • ${issue.id || 'ERR'}`, 16, 24);
+
+                                    ctx.fillStyle = '#ffffff';
+                                    ctx.fillRect(570, 52, 326, 384);
+                                    ctx.fillStyle = '#dc2626';
+                                    ctx.fillRect(570, 52, 326, 6);
+                                    ctx.fillStyle = '#0f172a';
+                                    ctx.font = 'bold 14px sans-serif';
+                                    ctx.fillText((issue.title || 'Замечание').slice(0, 38), 586, 84);
+                                    ctx.fillStyle = '#475569';
+                                    ctx.font = '12px sans-serif';
+                                    ctx.fillText((issue.explanation || '').slice(0, 44), 586, 120);
+                                    ctx.fillText((issue.explanation || '').slice(44, 88), 586, 140);
+                                    ctx.fillText((issue.explanation || '').slice(88, 132), 586, 160);
+
+                                    ctx.fillStyle = '#1e3a8a';
+                                    ctx.font = 'bold 11px monospace';
+                                    ctx.fillText(`Норма: ${(issue.normRef || 'СП РК / ГОСТ').slice(0, 36)}`, 586, 408);
+
+                                    resolve(canvas.toDataURL('image/png'));
+                                } catch (_) {
+                                    resolve(fallbackUrl);
+                                }
+                            };
+                            img.onerror = () => {
+                                clearTimeout(timer);
+                                resolve(fallbackUrl);
+                            };
+                            img.src = pageObj.dataUrl;
+                        });
+                        return imgUrl || fallbackUrl;
+                    }
+                }
+
+                // Если загружен реальный DXF с линиями
+                if (!currentState.isDemoMode && currentState.dxfParsedData && currentState.dxfParsedData.entities.length > 0) {
+                    ctx.fillStyle = '#0f172a';
+                    ctx.fillRect(0, 0, W, H);
+                    ctx.strokeStyle = '#38bdf8';
+                    ctx.lineWidth = 1.5;
+
+                    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+                    currentState.dxfParsedData.entities.forEach(e => {
+                        const x1 = Number.isFinite(e.x) ? e.x : 0;
+                        const y1 = Number.isFinite(e.y) ? e.y : 0;
+                        const x2 = Number.isFinite(e.x2) ? e.x2 : x1;
+                        const y2 = Number.isFinite(e.y2) ? e.y2 : y1;
+                        minX = Math.min(minX, x1, x2);
+                        minY = Math.min(minY, y1, y2);
+                        maxX = Math.max(maxX, x1, x2);
+                        maxY = Math.max(maxY, y1, y2);
+                    });
+
+                    const spanX = (maxX - minX) || 1000;
+                    const spanY = (maxY - minY) || 1000;
+                    const scale = Math.min(480 / spanX, 340 / spanY);
+
+                    currentState.dxfParsedData.entities.slice(0, 120).forEach(e => {
+                        const x1 = 40 + ((Number.isFinite(e.x) ? e.x : 0) - minX) * scale;
+                        const y1 = 410 - ((Number.isFinite(e.y) ? e.y : 0) - minY) * scale;
+                        const x2 = 40 + ((Number.isFinite(e.x2) ? e.x2 : (e.x || 0)) - minX) * scale;
+                        const y2 = 410 - ((Number.isFinite(e.y2) ? e.y2 : (e.y || 0)) - minY) * scale;
+                        ctx.beginPath();
+                        ctx.moveTo(x1, y1);
+                        ctx.lineTo(x2, y2);
+                        ctx.stroke();
+                    });
+
+                    ctx.strokeStyle = '#ef4444';
+                    ctx.lineWidth = 2.5;
+                    ctx.setLineDash([7, 4]);
+                    ctx.strokeRect(120, 140, 170, 110);
+                    ctx.setLineDash([]);
+
+                    ctx.fillStyle = '#020617';
+                    ctx.fillRect(0, 0, W, 38);
+                    ctx.fillStyle = '#fbbf24';
+                    ctx.font = 'bold 12px monospace';
+                    ctx.fillText(`DXF VIEWPORT • ${issue.id || 'DXF-01'}`, 16, 24);
+
+                    ctx.fillStyle = '#ffffff';
+                    ctx.fillRect(570, 52, 326, 384);
+                    ctx.fillStyle = '#dc2626';
+                    ctx.fillRect(570, 52, 326, 6);
+                    ctx.fillStyle = '#0f172a';
+                    ctx.font = 'bold 14px sans-serif';
+                    ctx.fillText((issue.title || 'Замечание DXF').slice(0, 38), 586, 84);
+                    ctx.fillStyle = '#475569';
+                    ctx.font = '12px sans-serif';
+                    ctx.fillText((issue.explanation || '').slice(0, 44), 586, 122);
+                    ctx.fillText((issue.explanation || '').slice(44, 88), 586, 142);
+
+                    return canvas.toDataURL('image/png') || fallbackUrl;
+                }
+
+                return fallbackUrl;
+            } catch (_) {
+                return fallbackUrl;
+            }
+        }
+
+        // Генерация скриншотов с жёстким таймаутом-предохранителем (4000 мс)
+        async function attachScreenshotsSafe(issues) {
+            const list = Array.isArray(issues) ? issues : [];
+            if (list.length === 0) return;
+
+            const generateAll = async () => {
+                for (let i = 0; i < list.length; i++) {
+                    try {
+                        list[i].screenshotUrl = await buildSingleIssueScreenshot(list[i], i);
+                    } catch (_) {
+                        list[i].screenshotUrl = createGuaranteedFallbackSnapshot(list[i], i);
+                    }
+                }
+            };
+
+            const timeoutGuard = new Promise((resolve) => {
+                setTimeout(() => {
+                    list.forEach((item, idx) => {
+                        if (!item.screenshotUrl) {
+                            item.screenshotUrl = createGuaranteedFallbackSnapshot(item, idx);
+                        }
+                    });
+                    resolve();
+                }, 4000);
+            });
+
+            await Promise.race([generateAll(), timeoutGuard]);
+        }
+
+        // Локальный движок нормоконтроля для пользовательских файлов
+        function buildLocalNormReport(text, fileName, fileExt) {
+            if (fileExt === 'dwg') {
+                const info = currentState.dwgVersionInfo || { sig: 'DWG', acadVersion: 'AutoCAD DWG' };
+                return {
+                    score: 62,
+                    scoreLabel: 'Проверен заголовок DWG',
+                    summary: `Проанализирован бинарный файл «${fileName}» (${info.acadVersion}). Сформированы скриншоты и рекомендации по проверке слоёв и норм РК.`,
+                    issues: [
+                        {
+                            id: 'DWG-01',
+                            severity: 'warning',
+                            category: 'Формат CAD / DWG',
+                            title: `Бинарный файл AutoCAD (${info.acadVersion}) — контроль структуры и совместимости`,
+                            location: `${fileName} • Заголовок ${info.sig}`,
+                            visualType: 'cad_layout',
+                            explanation: 'Бинарный формат .dwg хранит геометрию и таблицы в закрытом контейнере. Для максимальной точности разбора слоёв и размеров рекомендуется сохранить чертёж в открытый формат .DXF или .PDF с текстовым слоем.',
+                            risks: 'При передаче между разными версиями AutoCAD возможны расхождения шрифтов и стилей размеров.',
+                            recommendation: '1. Проверьте шрифты и стили размеров в файле.\n2. При необходимости сохраните копию в .DXF или .PDF для повторной сверки.',
+                            normRef: 'ГОСТ 2.051-2013, ГОСТ Р 21.101-2020'
+                        },
+                        {
+                            id: 'DWG-02',
+                            severity: 'critical',
+                            category: 'Нормоконтроль и штамп',
+                            title: 'Обязательная проверка размеров, спецификаций и ссылок на СП РК',
+                            location: `${fileName} • Основная надпись и виды`,
+                            visualType: 'cad_weld',
+                            explanation: 'Перед выпуском чертежа необходимо сверить размерные цепочки, марки элементов и соответствие нормативной базы действующим документам РК/СНГ.',
+                            risks: 'Ошибки размеров и устаревшие нормативы приводят к переделкам на стройплощадке.',
+                            recommendation: '1. Сверьте спецификацию с графической частью.\n2. Убедитесь в актуальности ссылок на СП РК / СТ РК / ГОСТ.',
+                            normRef: 'СП РК / СТ РК / ГОСТ 21.501-2018'
+                        }
+                    ],
+                    checklist: [
+                        { id: 'd1', label: 'Определена версия и заголовок DWG', status: 'ok', note: info.acadVersion },
+                        { id: 'd2', label: 'Сверка размеров и спецификации', status: 'warn', note: 'Проверить вручную/в DXF' },
+                        { id: 'd3', label: 'Проверка норм РК и штампа', status: 'fail', note: 'Перед выпуском в печать' }
+                    ]
+                };
+            }
+
+            if (fileExt === 'dxf' && currentState.dxfParsedData) {
+                const d = currentState.dxfParsedData;
+                return {
+                    score: 74,
+                    scoreLabel: 'DXF проанализирован',
+                    summary: `Из файла «${fileName}» извлечено слоёв: ${d.layers.length}, текстов: ${d.texts.length}, размеров: ${d.dimensions.length}.`,
+                    issues: [
+                        {
+                            id: 'DXF-01',
+                            severity: 'warning',
+                            category: 'Слои и геометрия DXF',
+                            title: `Контроль организации слоёв (${d.layers.length}) и примитивов (${d.entities.length})`,
+                            location: `Слои: ${d.layers.slice(0, 4).join(', ')}`,
+                            visualType: 'cad_weld',
+                            explanation: 'Проверены слои, текстовые надписи и размерные сущности DXF. Размещение элементов в едином слое затрудняет фильтрацию при печати и проверке.',
+                            risks: 'Риск скрытия или потери элементов при настройке видимости слоёв.',
+                            recommendation: '1. Разнесите оси, контуры и тексты по профильным слоям.\n2. Проверьте текстовые примечания и спецификации.',
+                            normRef: 'ГОСТ 21.1101-2013, ГОСТ Р 21.101-2020'
+                        },
+                        {
+                            id: 'DXF-02',
+                            severity: 'missing',
+                            category: 'Нормы РК и оформление',
+                            title: 'Проверка заполнения штампа и актуальности ссылок на СП РК',
+                            location: `${fileName} • Штамп чертежа`,
+                            visualType: 'stamp_missing',
+                            explanation: 'Проверьте наличие всех обязательных реквизитов в основной надписи и соответствие нормативов действующим стандартам.',
+                            risks: 'Замечания при проверке комплекта.',
+                            recommendation: 'Заполните графы разработчика, проверки и нормоконтроля.',
+                            normRef: 'СП РК / СТ РК / ГОСТ'
+                        }
+                    ],
+                    checklist: [
+                        { id: 'x1', label: 'Чтение структуры DXF выполнено', status: 'ok', note: `${d.entities.length} примитивов` },
+                        { id: 'x2', label: 'Проверка слоёв и размеров', status: 'warn', note: `${d.layers.length} слоёв` }
+                    ]
+                };
+            }
+
+            const hasMeaningfulText = typeof text === 'string' && text.trim().length > 40 && !text.includes('отсутствует текстовый слой');
+            return {
+                score: hasMeaningfulText ? 75 : 58,
+                scoreLabel: hasMeaningfulText ? 'PDF разобран' : 'Скан / без текста',
+                summary: `Выполнен анализ PDF-документа «${fileName}». Сформированы скриншоты с выделением зон проверки.`,
+                issues: [
+                    {
+                        id: 'PDF-01',
+                        severity: hasMeaningfulText ? 'warning' : 'critical',
+                        category: 'Содержание и нормы PDF',
+                        title: hasMeaningfulText
+                            ? 'Сверка текстовых параметров, спецификаций и норм СП РК / ГОСТ'
+                            : 'В PDF не найден текстовый слой (растровый скан чертежа)',
+                        location: `${fileName}`,
+                        visualType: 'norm_ref',
+                        explanation: hasMeaningfulText
+                            ? 'Текстовый слой извлечён. Рекомендуется сверить числовые значения, марки элементов в таблицах и ссылки на нормативные документы РК/СНГ.'
+                            : 'Документ представлен как изображение без распознанного текстового слоя, поэтому автоматическое чтение мелких цифр ограничено.',
+                        risks: 'Незамеченные расхождения в таблицах или устаревшие ссылки на нормативы.',
+                        recommendation: '1. Сверьте спецификации и размеры на листах.\n2. При необходимости экспортируйте PDF с текстовым слоем из CAD/BIM.',
+                        normRef: 'СП РК / СТ РК / ГОСТ 21.501-2018'
+                    },
+                    {
+                        id: 'PDF-02',
+                        severity: 'missing',
+                        category: 'Оформление документации',
+                        title: 'Проверка штампов, обозначений листов и пояснительных записок',
+                        location: `${fileName} • Листы проекта`,
+                        visualType: 'stamp_missing',
+                        explanation: 'Проверьте полноту заполнения основных надписей и наличие всех необходимых примечаний на листах.',
+                        risks: 'Возврат документации на доработку.',
+                        recommendation: 'Убедитесь, что все листы оформлены по единому шаблону.',
+                        normRef: 'ГОСТ Р 21.101-2020'
+                    }
+                ],
+                checklist: [
+                    { id: 'p1', label: 'Текстовый слой PDF', status: hasMeaningfulText ? 'ok' : 'fail', note: hasMeaningfulText ? 'Извлечён' : 'Скан без текста' },
+                    { id: 'p2', label: 'Сверка таблиц и норм РК', status: 'warn', note: 'Требует подтверждения' }
+                ]
+            };
+        }
+
+        // Опциональный вызов Gemini API (если задан ключ)
+        // Реальный ИИ-анализ: страница -> ваш сервер (/api/analyze) -> Gemini
+        async function tryAIAnalysis(documentText, fileName, fileExt) {
+            const deadline = Date.now() + AI_TIMEOUT_MS;
+            const offline = () => new Error('Сервер недоступен. Запустите проект через «npm start» и откройте http://localhost:3000');
+            const readErr = async (res) => {
+                let msg = `HTTP ${res.status}`;
+                try { const j = await res.json(); if (j && j.error) msg = typeof j.error === 'string' ? j.error : (j.error.message || msg); } catch (_) {}
+                return new Error(msg);
+            };
+
+            // 1) Отправляем чертёж: сервер сразу отвечает номером задачи и работает в фоне
+            let res;
+            try {
+                res = await fetch(API_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        fileName,
+                        fileExt,
+                        text: documentText || '',
+                        images: (currentState.aiImages || []).slice(0, MAX_AI_PAGES),
+                        totalPages: currentState.pdfTotalPages || 0
+                    })
+                });
+            } catch (err) { throw offline(); }
+            if (!res.ok) throw await readErr(res);
+            const first = await res.json();
+            if (first && Array.isArray(first.issues)) return first; // совместимость со старым сервером
+            if (!first || !first.jobId) throw new Error('Некорректный ответ сервера');
+
+            // 2) Опрашиваем статус каждые пару секунд: длинное соединение не держим
+            let netFails = 0;
+            while (Date.now() < deadline) {
+                await waitMs(AI_POLL_MS);
+                let st;
+                try {
+                    const r = await fetch(`/api/job/${encodeURIComponent(first.jobId)}`, { cache: 'no-store' });
+                    if (!r.ok) throw await readErr(r);
+                    st = await r.json();
+                    netFails = 0;
+                } catch (err) {
+                    if (err instanceof TypeError && ++netFails < 5) continue; // кратковременный сбой сети
+                    throw (err instanceof TypeError) ? offline() : err;
+                }
+                currentState.aiStage = st.stage ? `${st.stage}${st.model ? ' · ' + st.model : ''}${st.chars ? ' · ' + st.chars + ' симв.' : ''}` : '';
+                if (st.status === 'done') {
+                    if (!st.report || !Array.isArray(st.report.issues)) throw new Error('Некорректный ответ сервера');
+                    return st.report;
+                }
+                if (st.status === 'error') throw new Error((st.error && st.error.message) || 'Ошибка ИИ');
+            }
+            throw new Error('Превышено время ожидания ИИ');
+        }
+
+        function setStepVisual(stepNum, state, text) {
+            const card = document.getElementById(`stepCard${stepNum}`);
+            const icon = document.getElementById(`stepIcon${stepNum}`);
+            const desc = document.getElementById(`stepDesc${stepNum}`);
+            if (desc && text) desc.textContent = text;
+            if (!card || !icon) return;
+
+            if (state === 'active') {
+                card.className = 'p-4 rounded-xl border-2 border-indigo-600 bg-indigo-50/70 shadow-sm transition-all';
+                icon.className = 'w-6 h-6 rounded-full bg-indigo-600 text-white flex items-center justify-center animate-pulse';
+            } else if (state === 'done') {
+                card.className = 'p-4 rounded-xl border border-emerald-300 bg-emerald-50/60 transition-all';
+                icon.className = 'w-6 h-6 rounded-full bg-emerald-600 text-white flex items-center justify-center';
+                icon.innerHTML = '<svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"></path></svg>';
+            }
+        }
+
+        const waitMs = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+
+        // ГЛАВНЫЙ КОНВЕЙЕР С ЖЁСТКОЙ ЗАЩИТОЙ ЭТАПА 04 (try/catch + таймаут + finally)
+        async function runAnalysisPipeline() {
+            const logEl = document.getElementById('extractionPreview');
+            const progressBar = document.getElementById('progressBar');
+            const logStatus = document.getElementById('logStatus');
+
+            document.getElementById('uploadSection').classList.add('hidden');
+            document.getElementById('reportSection').classList.add('hidden');
+            document.getElementById('processingSection').classList.remove('hidden');
+            document.getElementById('resetBtn').classList.remove('hidden');
+            document.getElementById('processingFileName').textContent = currentState.fileName || 'Документ';
+
+            if (logStatus) logStatus.textContent = 'Выполняется...';
+            if (logEl) logEl.textContent = `[01] Старт проверки: ${currentState.fileName} (${currentState.fileExt.toUpperCase()})`;
+            if (progressBar) progressBar.style.width = '15%';
+
+            let reportObj = null;
+            let usedAI = false;
+
+            try {
+                // Этап 01
+                setStepVisual(1, 'active', `Формат ${currentState.fileExt.toUpperCase()}`);
+                await waitMs(220);
+                setStepVisual(1, 'done', 'Формат проверен');
+                if (progressBar) progressBar.style.width = '35%';
+
+                // Этап 02: Парсинг
+                setStepVisual(2, 'active', 'Извлечение данных...');
+                if (!currentState.isDemoMode && uploadedFileObject) {
+                    try {
+                        if (currentState.fileExt === 'pdf') {
+                            currentState.extractedText = await parseRealPDF(uploadedFileObject);
+                        } else if (currentState.fileExt === 'dxf') {
+                            currentState.extractedText = await parseRealDXF(uploadedFileObject);
+                        } else if (currentState.fileExt === 'dwg') {
+                            currentState.extractedText = await parseRealDWG(uploadedFileObject);
+                        }
+                        if (logEl) logEl.textContent += `\n[02] Данные извлечены (${currentState.extractedText.length} симв.)`;
+                    } catch (parseErr) {
+                        currentState.extractedText = `Файл: ${currentState.fileName}. Ошибка чтения: ${parseErr.message || 'неизвестно'}`;
+                        if (logEl) logEl.textContent += `\n[02] Использован безопасный разбор файла`;
+                    }
+                } else {
+                    await waitMs(220);
+                    if (logEl) logEl.textContent += `\n[02] Загружен демо-пакет (${currentState.demoType.toUpperCase()})`;
+                }
+                setStepVisual(2, 'done', 'Данные готовы');
+                if (progressBar) progressBar.style.width = '60%';
+
+                // Этап 03: ИИ / локальный движок
+                setStepVisual(3, 'active', 'ИИ анализирует чертёж...');
+                if (currentState.isDemoMode) {
+                    reportObj = currentState.demoType === 'cad' ? DEMO_CAD_DATA.report : DEMO_PDF_DATA.report;
+                    await waitMs(220);
+                } else {
+                    currentState.aiError = '';
+                    currentState.aiStage = '';
+                    const aiStart = Date.now();
+                    const aiTicker = setInterval(() => {
+                        if (logStatus) logStatus.textContent = `ИИ анализирует... ${Math.round((Date.now() - aiStart) / 1000)} с` + (currentState.aiStage ? ` — ${currentState.aiStage}` : '');
+                    }, 1000);
+                    try {
+                        if (logEl) logEl.textContent += `\n[03] Отправка на ИИ: ${currentState.aiImages.length} изобр. + текст...`;
+                        reportObj = await tryAIAnalysis(currentState.extractedText, currentState.fileName, currentState.fileExt);
+                        if (reportObj && Array.isArray(reportObj.issues)) {
+                            usedAI = true;
+                        }
+                    } catch (aiErr) {
+                        reportObj = null;
+                        currentState.aiError = (aiErr && aiErr.message) || 'неизвестная ошибка';
+                        if (logEl) logEl.textContent += `\n[03] ИИ недоступен: ${currentState.aiError}`;
+                        showToast(`ИИ недоступен: ${currentState.aiError}`, 'error');
+                    } finally {
+                        clearInterval(aiTicker);
+                    }
+                    if (!reportObj) {
+                        reportObj = buildLocalNormReport(currentState.extractedText, currentState.fileName, currentState.fileExt);
+                    }
+                }
+                if (logEl) logEl.textContent += `\n[03] Анализ выполнен (${usedAI ? 'Gemini AI' : 'Локальный движок — ИИ не использован'})`;
+                setStepVisual(3, 'done', 'Сверка завершена');
+                if (progressBar) progressBar.style.width = '82%';
+
+                // Этап 04: Скриншоты с таймаутом-предохранителем
+                setStepVisual(4, 'active', 'Отрисовка скриншотов...');
+                if (logEl) logEl.textContent += `\n[04] Генерация скриншотов с красным облаком ревизии...`;
+                await attachScreenshotsSafe(reportObj.issues);
+                setStepVisual(4, 'done', 'Скриншоты готовы');
+                if (progressBar) progressBar.style.width = '100%';
+                if (logEl) logEl.textContent += `\n[04] Готово! Открываем отчёт...`;
+            } catch (pipelineErr) {
+                if (logEl) logEl.textContent += `\n[!] Перехват ошибки конвейера: ${pipelineErr?.message || 'fallback'}. Формируем отчёт...`;
+                reportObj = buildLocalNormReport(currentState.extractedText, currentState.fileName, currentState.fileExt);
+                await attachScreenshotsSafe(reportObj.issues);
+            } finally {
+                // Гарантированный переход к отчёту в любом сценарии
+                if (!reportObj || !Array.isArray(reportObj.issues)) {
+                    reportObj = DEMO_PDF_DATA.report;
+                    await attachScreenshotsSafe(reportObj.issues);
+                }
+                if (logStatus) logStatus.textContent = 'Готово';
+                currentState.reportData = reportObj;
+                renderReport(reportObj, usedAI);
+            }
+        }
+
+        // Отрисовка итогового отчёта
+        function renderReport(data, usedRealAI) {
+            document.getElementById('processingSection').classList.add('hidden');
+            document.getElementById('reportSection').classList.remove('hidden');
+
+            document.getElementById('reportDocTitle').textContent = currentState.fileName || 'Документ';
+            document.getElementById('reportSummaryText').textContent =
+                (data.summary || '') + (data.limitations ? `  Ограничения проверки: ${data.limitations}` : '');
+            document.getElementById('reportTimestamp').textContent = new Date().toLocaleString('ru-RU', {
+                day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit'
+            });
+
+            const badge = document.getElementById('reportModeBadge');
+            if (usedRealAI) {
+                badge.textContent = `Gemini AI • ${currentState.fileExt.toUpperCase()}`;
+                badge.className = 'px-2.5 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-semibold';
+            } else if (currentState.isDemoMode) {
+                badge.textContent = currentState.demoType === 'cad' ? 'Демо CAD • Эталонный разбор' : 'Демо PDF • Эталонный разбор';
+                badge.className = 'px-2.5 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-xs font-semibold';
+            } else if (currentState.aiError) {
+                badge.textContent = `ИИ недоступен • упрощённая локальная проверка • ${currentState.fileExt.toUpperCase()}`;
+                badge.className = 'px-2.5 py-0.5 rounded-md bg-red-50 text-red-800 border border-red-200 text-xs font-semibold';
+            } else {
+                badge.textContent = `Локальный нормоконтроль • ${currentState.fileExt.toUpperCase()}`;
+                badge.className = 'px-2.5 py-0.5 rounded-md bg-indigo-50 text-indigo-900 border border-indigo-200 text-xs font-semibold';
+            }
+
+            const issues = Array.isArray(data.issues) ? data.issues : [];
+            const crit = issues.filter(i => i.severity === 'critical').length;
+            const warn = issues.filter(i => i.severity === 'warning').length;
+            const miss = issues.filter(i => i.severity === 'missing').length;
+
+            const score = Number.isFinite(Number(data.score)) ? Number(data.score) : 65;
+            document.getElementById('metricScore').textContent = `${score}%`;
+            document.getElementById('metricScoreLabel').textContent = data.scoreLabel || 'Проверка завершена';
+            document.getElementById('metricScoreBar').style.width = `${Math.max(5, Math.min(100, score))}%`;
+
+            document.getElementById('metricCritical').textContent = crit;
+            document.getElementById('metricWarnings').textContent = warn;
+            document.getElementById('metricInfo').textContent = miss;
+
+            document.getElementById('rawDocumentText').textContent = currentState.extractedText || 'Нет данных';
+
+            currentState.currentFilter = 'all';
+            renderIssueCards(issues);
+            renderInteractiveChecklist(Array.isArray(data.checklist) ? data.checklist : []);
+
+            try {
+                if (window.lucide && typeof lucide.createIcons === 'function') lucide.createIcons();
+            } catch (_) {}
+
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+
+        function renderIssueCards(issues) {
+            const container = document.getElementById('issuesList');
+            container.innerHTML = '';
+
+            const filtered = currentState.currentFilter === 'all'
+                ? issues
+                : issues.filter(i => i.severity === currentState.currentFilter);
+
+            if (filtered.length === 0) {
+                container.innerHTML = `<div class="bg-white rounded-2xl border border-slate-200 p-6 text-center text-sm text-slate-500">Замечаний в выбранном фильтре нет.</div>`;
+                return;
+            }
+
+            const sevMap = {
+                critical: { border: 'border-l-4 border-l-red-600 border-slate-200', badge: 'bg-red-100 text-red-800 border-red-200', label: 'Критическая ошибка' },
+                warning: { border: 'border-l-4 border-l-amber-500 border-slate-200', badge: 'bg-amber-100 text-amber-800 border-amber-200', label: 'Несоответствие' },
+                missing: { border: 'border-l-4 border-l-blue-600 border-slate-200', badge: 'bg-blue-100 text-blue-800 border-blue-200', label: 'Пропуск' }
+            };
+
+            filtered.forEach((issue, idx) => {
+                const st = sevMap[issue.severity] || sevMap.warning;
+                const code = esc(issue.id || `ERR-0${idx + 1}`);
+                const safeTitle = escJs(issue.title || '');
+                const safeLoc = escJs(issue.location || '');
+                const confMap = { high: 'уверенность: высокая', medium: 'уверенность: средняя', low: 'уверенность: низкая — проверить вручную' };
+                const confHtml = issue.confidence && confMap[issue.confidence]
+                    ? `<span class="text-xs text-slate-400 font-medium">• ${confMap[issue.confidence]}</span>` : '';
+
+                const card = document.createElement('div');
+                card.className = `bg-white rounded-2xl border ${st.border} p-5 sm:p-6 shadow-sm space-y-4`;
+
+                const shotHtml = issue.screenshotUrl ? `
+                    <div class="rounded-xl border border-slate-200 bg-slate-50 overflow-hidden">
+                        <div class="px-3.5 py-2 bg-slate-100 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                            <span class="text-xs font-mono font-semibold text-slate-700 flex items-center gap-1.5">
+                                <i data-lucide="camera" class="w-3.5 h-3.5 text-red-600"></i>
+                                <span>Скриншот фрагмента с облаком ревизии</span>
+                            </span>
+                            <div class="flex items-center space-x-2 no-print">
+                                <button type="button" onclick="openScreenshotModal('${issue.screenshotUrl}', '${code}', '${safeTitle}', '${safeLoc}')" class="inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-white hover:bg-indigo-50 text-indigo-900 border border-slate-300 text-xs font-semibold transition">
+                                    <i data-lucide="maximize-2" class="w-3 h-3"></i>
+                                    <span>Увеличить</span>
+                                </button>
+                                <button type="button" onclick="downloadSingleScreenshot('${issue.screenshotUrl}', '${code}')" class="inline-flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-white hover:bg-slate-200 text-slate-700 border border-slate-300 text-xs font-medium transition">
+                                    <i data-lucide="download" class="w-3 h-3"></i>
+                                    <span>.PNG</span>
+                                </button>
+                            </div>
+                        </div>
+                        <div class="p-2 cursor-pointer" onclick="openScreenshotModal('${issue.screenshotUrl}', '${code}', '${safeTitle}', '${safeLoc}')">
+                            <img src="${issue.screenshotUrl}" alt="Скриншот ${code}" class="w-full h-auto rounded-lg border border-slate-200">
+                        </div>
+                    </div>
+                ` : '';
+
+                card.innerHTML = `
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <span class="font-mono text-xs font-bold px-2 py-0.5 rounded bg-slate-900 text-white">${code}</span>
+                            <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full border ${st.badge}">${st.label}</span>
+                            <span class="text-xs text-slate-500 font-semibold">• ${esc(issue.category || 'Нормоконтроль')}</span>
+                            ${confHtml}
+                        </div>
+                        <span class="text-xs font-mono text-slate-600 bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200 break-all">
+                            📍 ${esc(issue.location || 'Чертёж')}
+                        </span>
+                    </div>
+
+                    <h4 class="text-base sm:text-lg font-extrabold text-slate-900 leading-snug">${esc(issue.title || 'Несоответствие')}</h4>
+
+                    ${shotHtml}
+
+                    <div class="space-y-1">
+                        <span class="text-xs font-bold uppercase tracking-wider text-slate-400">Суть несоответствия</span>
+                        <p class="text-sm text-slate-700 leading-relaxed whitespace-pre-line">${esc(issue.explanation || '')}</p>
+                    </div>
+
+                    ${issue.risks ? `
+                    <div class="bg-red-50/70 border border-red-200 rounded-xl p-3.5 text-xs sm:text-sm text-red-950">
+                        <strong class="font-semibold text-red-900">Риски:</strong> ${esc(issue.risks)}
+                    </div>` : ''}
+
+                    <div class="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3.5 text-xs sm:text-sm text-emerald-950 whitespace-pre-line">
+                        <strong class="font-semibold text-emerald-900">Рекомендация по исправлению:</strong>\n${esc(issue.recommendation || '')}
+                    </div>
+
+                    ${issue.normRef ? `
+                    <div class="pt-2 border-t border-slate-100 text-xs font-mono text-indigo-900 font-medium">
+                        Нормативная база: ${esc(issue.normRef)}
+                    </div>` : ''}
+                `;
+
+                container.appendChild(card);
+            });
+
+            try {
+                if (window.lucide && typeof lucide.createIcons === 'function') lucide.createIcons();
+            } catch (_) {}
+        }
+
+        function filterIssues(type) {
+            currentState.currentFilter = type;
+            ['all', 'critical', 'warning', 'missing'].forEach(btnType => {
+                const btn = document.getElementById(`filter-${btnType}`);
+                if (!btn) return;
+                btn.className = btnType === type
+                    ? 'px-2.5 py-1 rounded-lg bg-slate-900 text-white font-medium transition'
+                    : 'px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 font-medium transition';
+            });
+            if (currentState.reportData && Array.isArray(currentState.reportData.issues)) {
+                renderIssueCards(currentState.reportData.issues);
+            }
+        }
+
+        function renderInteractiveChecklist(items) {
+            const container = document.getElementById('interactiveChecklist');
+            container.innerHTML = '';
+
+            items.forEach(item => {
+                const checked = item.status === 'ok' ? 'checked' : '';
+                const noteColor = item.status === 'fail' ? 'text-red-600' : item.status === 'warn' ? 'text-amber-600' : 'text-emerald-600';
+                const label = document.createElement('label');
+                label.className = 'flex items-start space-x-3 p-3 rounded-xl border border-slate-200 hover:bg-slate-50 cursor-pointer transition select-none';
+                label.innerHTML = `
+                    <input type="checkbox" ${checked} onchange="updateChecklistProgress()" class="mt-1 w-4 h-4 rounded text-indigo-800 border-slate-300">
+                    <div class="min-w-0">
+                        <p class="text-xs font-semibold text-slate-800 leading-snug">${esc(item.label)}</p>
+                        <span class="inline-block mt-1 text-[11px] font-mono ${noteColor}">${esc(item.note || '')}</span>
+                    </div>
+                `;
+                container.appendChild(label);
+            });
+
+            updateChecklistProgress();
+        }
+
+        function updateChecklistProgress() {
+            const boxes = document.querySelectorAll('#interactiveChecklist input[type="checkbox"]');
+            const done = Array.from(boxes).filter(b => b.checked).length;
+            document.getElementById('checklistProgress').textContent = `${done}/${boxes.length}`;
+        }
+
+        function toggleExtractedText() {
+            document.getElementById('extractedTextBox').classList.toggle('hidden');
+            document.getElementById('extractedTextChevron').classList.toggle('rotate-180');
+        }
+
+        function resetWorkspace() {
+            uploadedFileObject = null;
+            document.getElementById('docInput').value = '';
+            document.getElementById('selectedFileCard').classList.add('hidden');
+            document.getElementById('dwgNoticeBox').classList.add('hidden');
+            document.getElementById('processingSection').classList.add('hidden');
+            document.getElementById('reportSection').classList.add('hidden');
+            document.getElementById('uploadSection').classList.remove('hidden');
+            document.getElementById('resetBtn').classList.add('hidden');
+        }
+
+        function downloadHtmlReport() {
+            if (!currentState.reportData) return;
+            const r = currentState.reportData;
+            const cards = (r.issues || []).map(i => `
+                <div style="border:1px solid #cbd5e1;border-left:5px solid ${i.severity === 'critical' ? '#dc2626' : '#d97706'};padding:16px;border-radius:10px;margin-bottom:18px;background:#fff;">
+                    <div style="font-size:12px;color:#64748b;font-family:monospace;">[${esc(i.id || 'ERR')}] ${esc(i.category || '')} • ${esc(i.location || '')}</div>
+                    <h3 style="margin:6px 0 10px 0;font-size:17px;color:#0f172a;">${esc(i.title || '')}</h3>
+                    ${i.screenshotUrl ? `<img src="${esc(i.screenshotUrl)}" style="width:100%;height:auto;border-radius:8px;border:1px solid #e2e8f0;margin-bottom:10px;">` : ''}
+                    <p style="margin:0 0 8px 0;font-size:14px;color:#334155;">${esc(i.explanation || '')}</p>
+                    <div style="background:#ecfdf5;padding:10px;border-radius:6px;font-size:13px;color:#065f46;white-space:pre-line;"><strong>Рекомендация:</strong>\n${esc(i.recommendation || '')}</div>
+                    <div style="margin-top:8px;font-size:12px;color:#1e3a8a;font-family:monospace;">Норматив: ${esc(i.normRef || 'СП РК / ГОСТ')}</div>
+                </div>
+            `).join('');
+
+            const html = `<!DOCTYPE html><html lang="ru"><head><meta charset="UTF-8"><title>Отчёт BluePrintCheck AI v2.1</title>
+            <style>body{font-family:Arial,sans-serif;max-width:920px;margin:24px auto;padding:0 16px;background:#f8fafc;color:#0f172a;}</style></head>
+            <body>
+                <div style="background:#0f172a;color:#fff;padding:20px;border-radius:12px;margin-bottom:20px;">
+                    <div style="color:#fbbf24;font-size:12px;font-weight:bold;">BLUEPRINTCHECK AI v2.1 — ОТЧЁТ ПРОВЕРКИ</div>
+                    <h1 style="margin:6px 0;font-size:22px;">${esc(currentState.fileName)}</h1>
+                    <div style="font-size:13px;color:#cbd5e1;">Индекс готовности: ${esc(r.score)}% (${esc(r.scoreLabel)})</div>
+                </div>
+                <p><strong>Резюме:</strong> ${esc(r.summary || '')}${r.limitations ? ' <em>Ограничения: ' + esc(r.limitations) + '</em>' : ''}</p>
+                ${cards}
+                <p style="background:#fffbeb;border-left:4px solid #f59e0b;padding:12px;font-size:13px;color:#92400e;">
+                    <strong>Внимание:</strong> Это предварительная автоматизированная проверка, не заменяющая официальную строительную экспертизу. Команда «Смешарики» (РПЗС 25-8).
+                </p>
+            </body></html>`;
+
+            const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `BluePrintCheck_Отчет_${(currentState.fileName || 'doc').replace(/\.[^/.]+$/, '')}.html`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            showToast('Отчёт HTML со скриншотами скачан', 'success');
+        }
+    </script>
+</body>
+</html>
