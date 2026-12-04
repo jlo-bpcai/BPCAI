@@ -441,7 +441,10 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
 
     if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
-      const html = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'));
+      // index.html ищем в public/, а если файлы загрузили в репозиторий «плоско» — рядом с server.js
+      const htmlPath = [path.join(PUBLIC_DIR, 'index.html'), path.join(__dirname, 'index.html')].find(f => fs.existsSync(f));
+      if (!htmlPath) throw new HttpError(500, 'Не найден index.html: положите его в папку public/ (public/index.html) в репозитории.');
+      const html = fs.readFileSync(htmlPath);
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       return res.end(html);
     }
