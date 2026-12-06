@@ -1,6 +1,6 @@
 {
   "name": "blueprintcheck-ai",
-  "version": "3.3.0",
+  "version": "3.5.0",
   "private": true,
   "type": "module",
   "description": "Проверка чертежей (PDF/DXF/DWG) через Gemini",

@@ -1,15 +1,13 @@
-# Render.com Blueprint: автоматическая настройка сайта из GitHub-репозитория
+# Render.com Blueprint. Нужен Docker: внутри Python и конвертер DWG/DXF.
 services:
   - type: web
     name: blueprintcheck-ai
-    runtime: node
+    runtime: docker
     plan: free
-    buildCommand: echo "no build"
-    startCommand: node server.js
     healthCheckPath: /api/health
     envVars:
       - key: GEMINI_API_KEY
-        sync: false   # введёте ключ в панели Render, в репозиторий он не попадает
+        sync: false   # введите ключ в панели Render, в репозиторий он не попадает
       - key: GEMINI_MODEL
         value: gemini-3.7-flash,gemini-3.6-flash,gemini-3.5-flash-lite
       - key: GEMINI_THINKING
