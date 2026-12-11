@@ -4,8 +4,11 @@
 
 import http from 'node:http';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import os from 'node:os';
+import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { SYSTEM_PROMPT, buildUserPrompt } from './review-prompt.js';
 
@@ -32,14 +35,16 @@ const MODELS = (process.env.GEMINI_MODEL || 'gemini-3.7-flash,gemini-3.6-flash,g
   .split(',').map(m => m.trim()).filter(Boolean);
 const API_BASE = (process.env.GEMINI_API_BASE || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/$/, '');
 const MAX_BODY_BYTES = (Number(process.env.MAX_BODY_MB) || 30) * 1024 * 1024;
-const RATE_LIMIT = Number(process.env.RATE_LIMIT_PER_HOUR) || 15; // проверок в час с одного IP
+const RATE_LIMIT = Number(process.env.RATE_LIMIT_PER_HOUR) || 30; // проверок в час с одного IP
 const DAILY_CAP = Number(process.env.MAX_ANALYSES_PER_DAY) || 150; // общий потолок в сутки: защита бесплатной квоты Gemini от чужих запросов
 
 // ---------- схема ответа Gemini ----------
-const S = { STRING: 'STRING', INT: 'INTEGER', OBJ: 'OBJECT', ARR: 'ARRAY' };
+const S = { STRING: 'STRING', INT: 'INTEGER', OBJ: 'OBJECT', ARR: 'ARRAY', BOOL: 'BOOLEAN' };
 const RESPONSE_SCHEMA = {
   type: S.OBJ,
   properties: {
+    isDrawing: { type: S.BOOL },
+    notDrawingReason: { type: S.STRING },
     documentType: { type: S.STRING },
     score: { type: S.INT },
     scoreLabel: { type: S.STRING },
@@ -61,7 +66,8 @@ const RESPONSE_SCHEMA = {
           normRef: { type: S.STRING },
           confidence: { type: S.STRING, enum: ['high', 'medium', 'low'] },
           page: { type: S.INT },
-          bbox: { type: S.ARR, items: { type: S.INT } }
+          bbox: { type: S.ARR, items: { type: S.INT } },
+          evidence: { type: S.STRING }
         },
         required: ['id', 'severity', 'category', 'title', 'location', 'explanation', 'recommendation', 'normRef', 'confidence']
       }
@@ -80,7 +86,7 @@ const RESPONSE_SCHEMA = {
       }
     }
   },
-  required: ['documentType', 'score', 'scoreLabel', 'summary', 'limitations', 'issues', 'checklist']
+  required: ['isDrawing', 'documentType', 'score', 'scoreLabel', 'summary', 'limitations', 'issues', 'checklist']
 };
 
 // ---------- утилиты ----------
@@ -90,6 +96,8 @@ class HttpError extends Error {
 
 const hits = new Map(); // ip -> [timestamps]
 let dayKey = '', dayCount = 0;
+// Не чертёж — не наказываем пользователя часовым лимитом (суточный потолок сайта остаётся: он защищает квоту Gemini)
+function refundHourly(ip) { const arr = hits.get(ip); if (arr && arr.length) arr.pop(); }
 function checkRateLimit(ip) {
   const now = Date.now();
   const today = new Date().toISOString().slice(0, 10);
@@ -134,11 +142,19 @@ function validateInput(raw) {
     mime: i.mime === 'image/png' ? 'image/png' : 'image/jpeg',
     data: String(i.data || '')
   })).filter(i => i.data.length > 100 && /^[A-Za-z0-9+/=]+$/.test(i.data.slice(0, 2000)));
+  // Исходный DWG/DXF для серверного преобразования (только если сервер это умеет)
+  let cadBuf = null;
+  if (b.cad && typeof b.cad.data === 'string' && (fileExt === 'dwg' || fileExt === 'dxf') && cad[fileExt]) {
+    cadBuf = Buffer.from(b.cad.data, 'base64');
+    if (cadBuf.length < 100) throw new HttpError(400, 'Файл пустой или повреждён.');
+    if (fileExt === 'dwg' && cadBuf.subarray(0, 2).toString('latin1') !== 'AC') throw new HttpError(400, 'Этот файл не похож на DWG.');
+  }
   return {
     fileName: str(b.fileName, 200) || 'drawing',
     fileExt,
     text: str(b.text, 60000),
     images,
+    cad: cadBuf,
     totalPages: Number.isInteger(b.totalPages) ? b.totalPages : 0
   };
 }
@@ -215,7 +231,7 @@ function parseModelJson(text) {
 async function callGeminiModel(input, model, deadline, job) {
   const parts = [];
   for (const img of input.images) {
-    parts.push({ text: `Лист ${img.pageNum}:` });
+    parts.push({ text: `Лист ${img.pageNum}${img.label ? ' (' + img.label + ')' : ''}:` });
     parts.push({ inlineData: { mimeType: img.mime, data: img.data } });
   }
   parts.push({ text: buildUserPrompt(input) });
@@ -354,33 +370,153 @@ const MAX_PARALLEL_JOBS = Number(process.env.MAX_PARALLEL_JOBS) || 2;
 
 function runningJobs() { let n = 0; for (const j of jobs.values()) if (j.status === 'running') n++; return n; }
 
-function startJob(input) {
-  if (runningJobs() >= MAX_PARALLEL_JOBS) throw new HttpError(429, 'Сервер сейчас занят другими проверками. Повторите через минуту.');
-  const job = { id: crypto.randomUUID(), status: 'running', stage: 'Подготовка…', model: '', chars: 0, startedAt: Date.now(), finishedAt: 0, report: null, error: null };
-  jobs.set(job.id, job);
+// ---------- преобразование DWG/DXF в картинки для ИИ ----------
+// DWG -> DXF: LibreDWG (dwg2dxf); DXF -> JPEG: ezdxf + matplotlib (converter/dxf_render.py).
+// Gemini не читает DWG/DXF напрямую, поэтому чертёж превращается в изображения, как PDF.
+const PYTHON = process.env.PYTHON_BIN || 'python3';
+const DWG2DXF = process.env.DWG2DXF_BIN || 'dwg2dxf';
+const CONVERTER = process.env.CAD_CONVERTER || path.join(__dirname, 'converter', 'dxf_render.py');
+const CONVERT_TIMEOUT_MS = (Number(process.env.CAD_TIMEOUT_SEC) || 120) * 1000;
+const CAD_MEM_MB = Number(process.env.CAD_MEM_MB) || 700;
+const cad = { dxf: false, dwg: false };
+
+function run(cmd, args, timeoutMs) {
+  return new Promise(resolve => {
+    let out = '', err = '', timedOut = false;
+    let p;
+    try { p = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] }); }
+    catch (e) { return resolve({ code: -1, out, err: e.message, timedOut, missing: true }); }
+    const t = setTimeout(() => { timedOut = true; p.kill('SIGKILL'); }, timeoutMs);
+    p.stdout.on('data', d => { if (out.length < 8e6) out += d; });
+    p.stderr.on('data', d => { if (err.length < 2e5) err += d; });
+    p.on('error', e => { clearTimeout(t); resolve({ code: -1, out, err: e.message, timedOut, missing: e.code === 'ENOENT' }); });
+    p.on('close', code => { clearTimeout(t); resolve({ code, out, err, timedOut }); });
+  });
+}
+
+if (process.env.CAD_ENABLED !== '0') {
   (async () => {
-    try {
-      const raw = await callGemini(input, job);
-      job.report = normalize(raw, input);
-      job.status = 'done';
-      job.stage = 'Готово';
-      console.log(`[analyze] ${input.fileName}: готово за ${((Date.now() - job.startedAt) / 1000).toFixed(1)} с (${job.model}), замечаний: ${job.report.issues.length}`);
-    } catch (e) {
-      job.status = 'error';
-      job.error = { status: e.status || 500, message: e.message || 'Внутренняя ошибка' };
-      console.error(`[analyze] ${input.fileName}: ошибка — ${job.error.message}`);
-    } finally { job.finishedAt = Date.now(); }
+    const r = await run(PYTHON, ['-c', 'import ezdxf, matplotlib'], 30000);
+    cad.dxf = r.code === 0;
+    if (cad.dxf) { const d = await run(DWG2DXF, ['--version'], 10000); cad.dwg = d.code === 0 && !d.missing; }
+    console.log(`[cad] DXF: ${cad.dxf ? 'да' : 'нет'} | DWG: ${cad.dwg ? 'да' : 'нет'}${cad.dxf ? '' : ' (нет python/ezdxf/matplotlib — CAD-файлы идут по упрощённой схеме)'}`);
   })();
+}
+
+let convertChain = Promise.resolve(); // тяжёлая конвертация идёт по одному файлу за раз
+const withConvertLock = fn => { const p = convertChain.then(() => fn()); convertChain = p.catch(() => {}); return p; };
+
+async function convertCad(input, job) {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'bpc-'));
+  try {
+    const dxfPath = path.join(dir, 'in.dxf');
+    if (input.fileExt === 'dwg') {
+      const dwgPath = path.join(dir, 'in.dwg');
+      await fsp.writeFile(dwgPath, input.cad);
+      job.stage = 'Преобразование DWG → DXF…';
+      const args = ['-y', ...(process.env.DWG2DXF_AS ? ['--as', process.env.DWG2DXF_AS] : []), '-o', dxfPath, dwgPath];
+      const r = await run(DWG2DXF, args, CONVERT_TIMEOUT_MS);
+      if (r.timedOut) throw new HttpError(422, 'Преобразование DWG заняло слишком много времени. Сохраните чертёж в PDF и загрузите его.');
+      const ok = fs.existsSync(dxfPath) && fs.statSync(dxfPath).size > 200;
+      if (!ok) {
+        console.error('[cad] dwg2dxf не дал результата:', (r.err || '').slice(0, 300));
+        throw new HttpError(422, 'Не удалось прочитать этот DWG (версия или объекты не поддерживаются конвертером). Сохраните чертёж в PDF и загрузите его.');
+      }
+    } else {
+      await fsp.writeFile(dxfPath, input.cad);
+    }
+    job.stage = 'Отрисовка чертежа…';
+    const r = await run(PYTHON, [CONVERTER, dxfPath, dir, String(CAD_MEM_MB), '2200'], CONVERT_TIMEOUT_MS);
+    if (r.timedOut) throw new HttpError(422, 'Чертёж слишком сложный: отрисовка не уложилась по времени. Сохраните его в PDF и загрузите PDF.');
+    let res; try { res = JSON.parse(r.out); } catch { res = null; }
+    if (!res) {
+      console.error('[cad] конвертер упал:', (r.err || r.out || '').slice(0, 400));
+      throw new HttpError(422, 'Не удалось отрисовать чертёж (возможно, не хватило памяти). Сохраните его в PDF и загрузите PDF.');
+    }
+    if (!res.ok) throw new HttpError(422, `Не удалось преобразовать чертёж: ${res.error}. Сохраните его в PDF и загрузите PDF.`);
+    const images = [];
+    for (const [i, im] of res.images.entries()) {
+      const data = (await fsp.readFile(path.join(dir, path.basename(im.file)))).toString('base64');
+      images.push({ pageNum: i + 1, mime: 'image/jpeg', data, label: str(im.label, 80), width: im.width, height: im.height });
+    }
+    return { images, text: str(res.text, 60000) };
+  } finally {
+    fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+const MAX_QUEUE = Number(process.env.MAX_QUEUE) || 10;
+const queue = []; // ожидающие задачи: { job, input }
+
+function updateQueuePositions() {
+  queue.forEach((q, i) => { q.job.stage = `В очереди: вы ${i + 1}-й, ждите освобождения ИИ…`; q.job.position = i + 1; });
+}
+
+function pump() {
+  while (runningJobs() < MAX_PARALLEL_JOBS && queue.length) {
+    const { job, input } = queue.shift();
+    runJob(job, input);
+  }
+  updateQueuePositions();
+}
+
+async function runJob(job, input) {
+  job.status = 'running';
+  job.position = 0;
+  job.stage = 'Подготовка…';
+  job.startedAt = Date.now(); // время ожидания в очереди не считаем
+  try {
+    let preview = null;
+    if (input.cad) {
+      const conv = await withConvertLock(() => convertCad(input, job));
+      input.images = conv.images;
+      input.text = conv.text;
+      input.totalPages = 1;
+      preview = conv.images;
+      input.cad = null; // освобождаем память
+      console.log(`[cad] ${input.fileName}: преобразован в ${conv.images.length} изобр.`);
+    }
+    const raw = await callGemini(input, job);
+    job.report = normalize(raw, input);
+    if (job.report.notDrawing) refundHourly(job.ip);
+    if (preview && !job.report.notDrawing) job.report.previewPages = preview; // чтобы браузер нарисовал скриншоты замечаний
+    job.status = 'done';
+    job.stage = 'Готово';
+    console.log(`[analyze] ${input.fileName}: готово за ${((Date.now() - job.startedAt) / 1000).toFixed(1)} с (${job.model}), ${job.report.notDrawing ? 'НЕ ЧЕРТЁЖ: ' + job.report.reason : 'замечаний: ' + job.report.issues.length}`);
+  } catch (e) {
+    job.status = 'error';
+    job.error = { status: e.status || 500, message: e.message || 'Внутренняя ошибка' };
+    console.error(`[analyze] ${input.fileName}: ошибка — ${job.error.message}`);
+  } finally {
+    job.finishedAt = Date.now();
+    pump();
+  }
+}
+
+function startJob(input, ip) {
+  if (queue.length >= MAX_QUEUE) throw new HttpError(429, 'Сейчас очень много проверок. Повторите через пару минут.');
+  const job = { ip, id: crypto.randomUUID(), status: 'queued', position: 0, stage: 'В очереди…', model: '', chars: 0, createdAt: Date.now(), startedAt: Date.now(), finishedAt: 0, report: null, error: null };
+  jobs.set(job.id, job);
+  queue.push({ job, input });
+  pump();
   return job;
 }
 
 setInterval(() => {
   const now = Date.now();
-  for (const [id, j] of jobs) if ((j.finishedAt && now - j.finishedAt > 30 * 60_000) || now - j.startedAt > 60 * 60_000) jobs.delete(id);
+  for (const [id, j] of jobs) if ((j.finishedAt && now - j.finishedAt > 30 * 60_000) || now - j.createdAt > 60 * 60_000) jobs.delete(id);
 }, 5 * 60_000).unref();
 
 // ---------- нормализация ответа ----------
 function normalize(raw, input) {
+  // Файл не является чертежом: отчёт не строим, пользователю показываем объяснение
+  if (raw.isDrawing === false) {
+    return {
+      notDrawing: true,
+      documentType: str(raw.documentType, 120),
+      reason: str(raw.notDrawingReason, 400) || str(raw.summary, 400) || 'Файл не похож на чертёж.'
+    };
+  }
   const sev = new Set(['critical', 'warning', 'missing']);
   const conf = new Set(['high', 'medium', 'low']);
   const issues = (Array.isArray(raw.issues) ? raw.issues : []).slice(0, 40).map((i, n) => {
@@ -399,7 +535,8 @@ function normalize(raw, input) {
       normRef: str(i.normRef, 250),
       confidence: conf.has(i.confidence) ? i.confidence : 'medium',
       page: Number.isInteger(i.page) ? i.page : undefined,
-      bbox
+      bbox,
+      evidence: str(i.evidence, 80)
     };
   });
 
@@ -426,6 +563,7 @@ function normalize(raw, input) {
     documentType: str(raw.documentType, 120),
     score,
     scoreLabel,
+    coverage: input.fileExt === 'pdf' ? { analyzed: input.images.length, total: Math.max(input.totalPages || 0, input.images.length) } : null,
     summary: str(raw.summary, 1500) || `Найдено замечаний: ${issues.length}. Краткое резюме модель сформировать не успела.`,
     limitations,
     issues,
@@ -450,7 +588,16 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && url.pathname === '/api/health') {
-      return sendJson(res, 200, { ok: true, aiConfigured: Boolean(API_KEY), models: MODELS.filter(m => !unavailable.has(m)), thinking: THINKING });
+      return sendJson(res, 200, { ok: true, aiConfigured: Boolean(API_KEY), cad, models: MODELS.filter(m => !unavailable.has(m)), thinking: THINKING });
+    }
+
+    if (req.method === 'GET' && url.pathname.startsWith('/demo/')) {
+      const m = url.pathname.match(/^\/demo\/([A-Za-z0-9_.-]+\.(jpg|png|pdf))$/);
+      const file = m && path.join(PUBLIC_DIR, 'demo', m[1]);
+      if (!file || !fs.existsSync(file)) throw new HttpError(404, 'Файл не найден');
+      const types = { jpg: 'image/jpeg', png: 'image/png', pdf: 'application/pdf' };
+      res.writeHead(200, { 'Content-Type': types[m[2]], 'Cache-Control': 'public, max-age=3600', 'X-Content-Type-Options': 'nosniff' });
+      return res.end(fs.readFileSync(file));
     }
 
     if (req.method === 'POST' && url.pathname === '/api/analyze') {
@@ -459,14 +606,14 @@ const server = http.createServer(async (req, res) => {
       checkRateLimit(ip);
       const input = validateInput(await readBody(req));
       console.log(`[analyze] ${input.fileName} (${input.fileExt}), изображений: ${input.images.length}, текст: ${input.text.length} симв.`);
-      const job = startJob(input); // отвечаем сразу, анализ идёт в фоне
+      const job = startJob(input, ip); // отвечаем сразу, анализ идёт в фоне
       return sendJson(res, 202, { jobId: job.id });
     }
 
     if (req.method === 'GET' && url.pathname.startsWith('/api/job/')) {
       const job = jobs.get(url.pathname.slice('/api/job/'.length));
       if (!job) throw new HttpError(404, 'Задача не найдена (возможно, сервер перезапускали). Запустите проверку заново.');
-      const out = { status: job.status, stage: job.stage, model: job.model, chars: job.chars, elapsedSec: Math.round(((job.finishedAt || Date.now()) - job.startedAt) / 1000) };
+      const out = { status: job.status, stage: job.stage, position: job.position || 0, model: job.model, chars: job.chars, elapsedSec: Math.round(((job.finishedAt || Date.now()) - (job.status === 'queued' ? job.createdAt : job.startedAt)) / 1000) };
       if (job.status === 'done') out.report = job.report;
       if (job.status === 'error') out.error = job.error;
       return sendJson(res, 200, out);

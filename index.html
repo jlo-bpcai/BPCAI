@@ -681,146 +681,335 @@
 
         // Эталонные демо-отчёты
         const DEMO_PDF_DATA = {
-            fileName: 'Чертеж_АР_Жилой_дом_и_Спецификация.pdf',
-            fileExt: 'pdf',
-            fileSize: '1.85 МБ (Пакет АР)',
-            extractedText: `ШТАМП: Шифр 24-08-АР, Лист 3 (План 1-го этажа на отм. 0.000), Лист 5 (Разрез 1-1), Лист 8 (Спецификация проёмов).
-План 1-го этажа: 5 дверных проёмов марки ДГ-3 (всего дверей на плане — 11 шт.).
-Спецификация проёмов (Лист 8): ДГ-3 указано 4 шт. (расхождение с планом на 1 шт.).
-Толщина наружной стены: 350 мм на плане (газобетон 300 мм + утеплитель 50 мм), на разрезе 1-1 указано 400 мм.
-Экспликация: сумма площадей 118.0 м², в графе «Итого» указано 121.5 м²; в пом. 104 отметка +0.150 без пандуса.
-Общие указания: ссылка на СНиП РК 2.02-05-2009; штамп нормоконтроля не заполнен.`,
-            report: {
-                score: 64,
-                scoreLabel: 'Требует правок',
-                summary: 'Выявлено 5 замечаний при сверке плана 1-го этажа, разреза, спецификации проёмов и норм РК.',
-                issues: [
+            "fileName": "План_1_этажа_АР_демо.pdf",
+            "fileExt": "pdf",
+            "fileSize": "0.05 МБ (учебный чертёж)",
+            "extractedText": "ШТАМП: Шифр 24-08-АР, Лист 3, План 1-го этажа, М 1:50. Стадия П.\nОси: 1–4 по горизонтали (3000, 3600, 2400; общий размер 9600), А, Б, Б по вертикали.\nДвери: ДВ-1 (b=700), ДВ-2 900, ДВ-3 900, ДВ-4 700. Окна: ОК-1 1800 (2 шт.), ОК-2 1200, ОК-3 1200.\nСпецификация заполнений проёмов: ДВ-1..ДВ-4, ОК-1 (2), ОК-2 (1).\nЭкспликация: 101 Прихожая 9,0; 102 Кухня 10,8; 103 Санузел 7,2; 104 Гостиная 27,0; итого 54,0 м².\nВедомость чертежей: листы 1–6, разрезы 1-1, 2-2 на листе 5. На плане линия разреза 3-3.\nОсновная надпись: строка «Н. контр.» не заполнена.",
+            "image": "/demo/demo-plan.jpg",
+            "pdf": "/demo/Demo_plan_AR.pdf",
+            "report": {
+                "score": 58,
+                "scoreLabel": "Требуется доработка",
+                "summary": "Выявлено 6 замечаний: 2 критических (размерная цепочка, ширина входной двери), 2 несоответствия (марка оси, марка окна) и 2 пропуска (штамп, разрез 3–3).",
+                "issues": [
                     {
-                        id: 'ERR-01',
-                        severity: 'critical',
-                        category: 'Спецификации и проёмы',
-                        title: 'Несоответствие количества дверей ДГ-3 на плане (5 шт.) и в спецификации (4 шт.)',
-                        location: 'Лист 3 (План 1-го этажа) ↔ Лист 8 (Спецификация)',
-                        visualType: 'door_mismatch',
-                        explanation: 'На графическом плане 1-го этажа промаркировано 5 межкомнатных дверей ДГ-3 (всего 11 дверей), а в таблице спецификации указано только 4 двери ДГ-3.',
-                        risks: 'Нехватка дверного блока при закупке и занижение сметной стоимости.',
-                        recommendation: '1. Проверить проём ДГ-3 на плане.\n2. Увеличить количество ДГ-3 в спецификации с 4 до 5 шт.\n3. Пересчитать итоговое количество (11 шт.).',
-                        normRef: 'ГОСТ 21.501-2018'
+                        "id": "ERR-01",
+                        "severity": "critical",
+                        "category": "Размеры",
+                        "title": "Размерная цепочка не сходится: 3000 + 3600 + 2400 = 9000, а общий размер указан 9600",
+                        "location": "Лист 3, план 1-го этажа, размеры по осям 1–4",
+                        "explanation": "Три частных размера между осями 1–2, 2–3 и 3–4 (3000, 3600 и 2400) в сумме дают 9000 мм, а общий размер под ними указан как 9600 мм.",
+                        "risks": "Ошибка при разбивке осей на площадке и неверные объёмы работ.",
+                        "recommendation": "1. Определить верный размер (по частным размерам это 9000 мм).\n2. Исправить общий размер или частные размеры.\n3. Проверить те же размеры на других листах комплекта.",
+                        "normRef": "ГОСТ 21.501-2018 (пункт уточнить)",
+                        "confidence": "high",
+                        "page": 1,
+                        "bbox": [
+                            702,
+                            325,
+                            739,
+                            389
+                        ],
+                        "evidence": "9600"
                     },
                     {
-                        id: 'ERR-02',
-                        severity: 'critical',
-                        category: 'Конструктив и размеры',
-                        title: 'Расхождение толщины наружной стены между планом (350 мм) и разрезом 1-1 (400 мм)',
-                        location: 'Лист 3 (Оси А-Б) ↔ Лист 5 (Разрез 1-1)',
-                        visualType: 'wall_thickness',
-                        explanation: 'На плане толщина наружной стены указана 350 мм, а на разрезе 1-1 — 400 мм.',
-                        risks: 'Смещение привязки к осям и ошибка в расчёте объёмов кладки и материалов.',
-                        recommendation: '1. Сверить толщину утеплителя по теплотехническому расчёту.\n2. Привести размеры к единому значению на плане и разрезе.',
-                        normRef: 'СП РК 2.04-107-2013, ГОСТ 21.501-2018'
+                        "id": "ERR-02",
+                        "severity": "critical",
+                        "category": "Эвакуация и проёмы",
+                        "title": "Входная дверь ДВ-1 шириной 700 мм: вызывает сомнение для эвакуационного выхода",
+                        "location": "Лист 3, помещение 101 (прихожая), ось А",
+                        "explanation": "Дверь ДВ-1 в наружной стене прихожей имеет ширину 700 мм (в спецификации тоже 700×2100). Для эвакуационного выхода обычно требуется ширина не менее 800–900 мм в свету.",
+                        "risks": "Замечание экспертизы по пожарной безопасности, неудобство при заносе мебели.",
+                        "recommendation": "1. Проверить требуемую ширину выхода для данного здания.\n2. Увеличить проём, например до 900 мм.\n3. Обновить план, размеры и спецификацию.",
+                        "normRef": "СП РК 2.02-101 (пункт уточнить)",
+                        "confidence": "medium",
+                        "page": 1,
+                        "bbox": [
+                            572,
+                            179,
+                            667,
+                            250
+                        ],
+                        "evidence": "b=700"
                     },
                     {
-                        id: 'ERR-03',
-                        severity: 'warning',
-                        category: 'Отметки и площади',
-                        title: 'Перепад отметки пола (+0.150) без пандуса и расхождение суммы площадей',
-                        location: 'Лист 3 • Экспликация помещений (пом. 104)',
-                        visualType: 'level_area',
-                        explanation: 'Сумма площадей помещений равна 118.0 м², в графе «Итого» указано 121.5 м²; в пом. 104 задан перепад +0.150 без пандуса/ступеней.',
-                        risks: 'Замечание по доступности для МГН и неверные ТЭП проекта.',
-                        recommendation: '1. Выровнять отметку пола или предусмотреть пандус.\n2. Исправить итоговую площадь на 118.0 м².',
-                        normRef: 'СП РК 3.06-101-2012'
+                        "id": "ERR-03",
+                        "severity": "warning",
+                        "category": "Оси",
+                        "title": "Две оси подписаны одинаково: «Б» и «Б»",
+                        "location": "Лист 3, оси по вертикали (слева от плана)",
+                        "explanation": "Нижняя ось подписана «А», а средняя и верхняя обе «Б». Верхнюю ось нужно обозначить «В».",
+                        "risks": "Путаница при привязке конструкций и в ссылках на оси на других листах.",
+                        "recommendation": "1. Переименовать верхнюю ось в «В».\n2. Проверить ссылки на оси в других листах.",
+                        "normRef": "ГОСТ 21.101-2020 (пункт уточнить)",
+                        "confidence": "high",
+                        "page": 1,
+                        "bbox": [
+                            219,
+                            74,
+                            266,
+                            107
+                        ],
+                        "evidence": ""
                     },
                     {
-                        id: 'ERR-04',
-                        severity: 'warning',
-                        category: 'Нормативная база РК',
-                        title: 'Ссылка на устаревший норматив СНиП РК 2.02-05-2009',
-                        location: 'Лист 3 • Общие указания',
-                        visualType: 'norm_ref',
-                        explanation: 'В общих указаниях приведён утративший силу СНиП РК 2.02-05-2009 вместо действующего СП РК 2.02-101-2022.',
-                        risks: 'Замечание при прохождении экспертизы проекта в РК.',
-                        recommendation: 'Заменить норматив на СП РК 2.02-101-2022 и проверить перечень АГСК-1.',
-                        normRef: 'СП РК 2.02-101-2022, АГСК-1'
+                        "id": "ERR-04",
+                        "severity": "warning",
+                        "category": "Спецификации и марки",
+                        "title": "Окно ОК-3 есть на плане, но отсутствует в спецификации заполнений проёмов",
+                        "location": "Лист 3, правая наружная стена помещения 104 ↔ спецификация",
+                        "explanation": "На правой стене гостиной показано окно ОК-3 (1200), а в спецификации указаны только ОК-1 (2 шт.) и ОК-2 (1 шт.).",
+                        "risks": "Окно не попадёт в заказ и смету.",
+                        "recommendation": "1. Добавить ОК-3 в спецификацию (1 шт., 1200 мм).\n2. Либо исправить марку окна на плане.",
+                        "normRef": "ГОСТ 21.501-2018 (пункт уточнить)",
+                        "confidence": "high",
+                        "page": 1,
+                        "bbox": [
+                            296,
+                            557,
+                            391,
+                            610
+                        ],
+                        "evidence": "ОК-3"
                     },
                     {
-                        id: 'ERR-05',
-                        severity: 'missing',
-                        category: 'Оформление штампа',
-                        title: 'Не заполнена графа «Нормоконтроль» в основной надписи',
-                        location: 'Лист 3 • Основная надпись',
-                        visualType: 'stamp_missing',
-                        explanation: 'В штампе чертежа не указан ответственный за нормоконтроль и дата проверки.',
-                        risks: 'Возврат комплекта при приёмке документации.',
-                        recommendation: 'Заполнить графу «Н. контр.» и поставить подпись перед сдачей.',
-                        normRef: 'ГОСТ Р 21.101-2020'
+                        "id": "ERR-05",
+                        "severity": "missing",
+                        "category": "Оформление штампа",
+                        "title": "В основной надписи не заполнена строка «Н. контр.»",
+                        "location": "Лист 3, основная надпись (правый нижний угол)",
+                        "explanation": "В строках «Разраб.», «Пров.», «Т. контр.» и «ГИП» есть фамилия, подпись и дата, а в строке «Н. контр.» всё пусто.",
+                        "risks": "Комплект могут вернуть при приёмке документации.",
+                        "recommendation": "1. Передать лист на нормоконтроль.\n2. Заполнить фамилию, подпись и дату.",
+                        "normRef": "ГОСТ Р 21.101-2020 (пункт уточнить)",
+                        "confidence": "high",
+                        "page": 1,
+                        "bbox": [
+                            906,
+                            546,
+                            949,
+                            716
+                        ],
+                        "evidence": ""
+                    },
+                    {
+                        "id": "ERR-06",
+                        "severity": "missing",
+                        "category": "Ссылки и состав комплекта",
+                        "title": "Линия разреза 3–3 есть на плане, но разреза 3–3 в комплекте нет",
+                        "location": "Лист 3, план (линия разреза) ↔ ведомость рабочих чертежей",
+                        "explanation": "На плане показана линия разреза 3–3, а по ведомости на листе 5 приведены только разрезы 1–1 и 2–2.",
+                        "risks": "Непонятно, как устроено здание по этой линии, возможна недостача листа.",
+                        "recommendation": "1. Добавить разрез 3–3 на лист 5 и в ведомость.\n2. Либо убрать линию разреза с плана.",
+                        "normRef": "ГОСТ 21.101-2020 (пункт уточнить)",
+                        "confidence": "medium",
+                        "page": 1,
+                        "bbox": [
+                            178,
+                            388,
+                            229,
+                            440
+                        ],
+                        "evidence": ""
                     }
                 ],
-                checklist: [
-                    { id: 'c1', label: 'Сверка количества дверей ДГ-3 с планом', status: 'fail', note: '5 шт. на плане vs 4 шт. в спецификации' },
-                    { id: 'c2', label: 'Единая толщина наружной стены на видах', status: 'fail', note: '350 мм vs 400 мм' },
-                    { id: 'c3', label: 'Проверка площадей и перепада отметок', status: 'warn', note: '118.0 м² и отметка +0.150' },
-                    { id: 'c4', label: 'Актуальность ссылок на СП РК', status: 'warn', note: 'Заменить СНиП РК 2.02-05-2009' },
-                    { id: 'c5', label: 'Заполнение штампа нормоконтроля', status: 'warn', note: 'Пустое поле в штампе' }
+                "checklist": [
+                    {
+                        "id": "c1",
+                        "label": "Размерные цепочки и общие размеры",
+                        "status": "fail",
+                        "note": "3000 + 3600 + 2400 ≠ 9600"
+                    },
+                    {
+                        "id": "c2",
+                        "label": "Маркировка осей",
+                        "status": "warn",
+                        "note": "Две оси «Б»"
+                    },
+                    {
+                        "id": "c3",
+                        "label": "Двери и эвакуационные выходы",
+                        "status": "fail",
+                        "note": "ДВ-1: 700 мм"
+                    },
+                    {
+                        "id": "c4",
+                        "label": "Марки окон и дверей по спецификации",
+                        "status": "warn",
+                        "note": "ОК-3 нет в спецификации"
+                    },
+                    {
+                        "id": "c5",
+                        "label": "Экспликация помещений",
+                        "status": "ok",
+                        "note": "Сумма площадей 54,0 м² сходится"
+                    },
+                    {
+                        "id": "c6",
+                        "label": "Масштаб и примечания",
+                        "status": "ok",
+                        "note": "Указан М 1:50"
+                    },
+                    {
+                        "id": "c7",
+                        "label": "Основная надпись",
+                        "status": "warn",
+                        "note": "Не заполнена строка «Н. контр.»"
+                    },
+                    {
+                        "id": "c8",
+                        "label": "Ссылки на разрезы и листы",
+                        "status": "warn",
+                        "note": "Разрез 3–3 отсутствует в комплекте"
+                    }
                 ]
             }
         };
-
+        
         const DEMO_CAD_DATA = {
-            fileName: 'Узел_фермы_РПЗС-25-8.dwg',
-            fileExt: 'dwg',
-            fileSize: '2.14 МБ (CAD КМ / AutoCAD)',
-            extractedText: `Чертёж КМ: Узел металлической фермы (РПЗС-25-8).
-Слои: 0, ОСНОВНЫЕ_ЛИНИИ, РАЗМЕРЫ, СВАРКА, СПЕЦИФИКАЦИЯ, ШТАМП.
-Узел 1 (1:5): шов Н1-Δ6 (kf = 6 мм) для крепления уголка L75x6.
-Разрез 2-2 (1:5): указан катет сварного шва kf = 8 мм (δ=8) и профиль L80x6.
-Спецификация металла: уголок L75x6 по ГОСТ 8509-93; марка стали не указана.`,
-            report: {
-                score: 58,
-                scoreLabel: 'Критичные коллизии КМ',
-                summary: 'Обнаружены расхождения по сварному шву, сечению уголка в спецификации и оформлению штампа CAD.',
-                issues: [
+            "fileName": "Узел_фермы_КМ_демо.pdf",
+            "fileExt": "pdf",
+            "fileSize": "0.04 МБ (учебный чертёж)",
+            "extractedText": "ШТАМП: Шифр 24-11-КМ, Лист 2, Ферма Ф-1, Узел 1, М 1:2.\nФасонка поз. 1, −10×300×220. Размеры: 60, 90, 90, 60; общий размер 320. Вертикально 55, 110, 55.\nНа виде: «Болты М16 — 6 шт.», «2 L75×6». Шов справа без катета, шов снизу Δ6.\nСпецификация металла: поз. 1 фасонка −10×300×220; поз. 2 уголок L80×6 (2 шт.); поз. 3 болт М16×60 (8 шт.); поз. 4 гайка М16 (8); поз. 5 шайба 16 (8).\nОсновная надпись: строка «Н. контр.» не заполнена.",
+            "image": "/demo/demo-node.jpg",
+            "pdf": "/demo/Demo_node_KM.pdf",
+            "report": {
+                "score": 63,
+                "scoreLabel": "Требуется доработка",
+                "summary": "Выявлено 5 замечаний: 2 критических (число болтов, общий размер), 1 несоответствие (профиль уголка) и 2 пропуска (катет шва, штамп).",
+                "issues": [
                     {
-                        id: 'CAD-01',
-                        severity: 'critical',
-                        category: 'Конструктив КМ / Сварка',
-                        title: 'Расхождение катета сварного шва: Δ6 на Узле 1 и kf=8 мм на Разрезе 2-2',
-                        location: 'Слой [СВАРКА] • Узел 1 ↔ Разрез 2-2',
-                        visualType: 'cad_weld',
-                        explanation: 'На Узле 1 задан катет шва Δ6 (6 мм), а на Разрезе 2-2 указано значение δ=8 (8 мм), что превышает толщину полки уголка 6 мм.',
-                        risks: 'Риск подреза/прожога металла при сварке и замечание по расчёту узла.',
-                        recommendation: '1. Согласовать катет шва Δ6 (kf = 6 мм) на всех видах.\n2. Проверить расчётную длину шва.',
-                        normRef: 'СП 16.13330.2017, СП РК EN 1993-1-8'
+                        "id": "KM-01",
+                        "severity": "critical",
+                        "category": "Крепёж",
+                        "title": "На узле показано 6 болтов, а в спецификации 8 (болты, гайки, шайбы)",
+                        "location": "Лист 2, узел 1 ↔ спецификация металла",
+                        "explanation": "На виде узла нарисовано 6 болтов М16 и подписано «Болты М16 — 6 шт.», а в спецификации болты, гайки и шайбы (поз. 3–5) указаны по 8 шт.",
+                        "risks": "Неверный заказ крепежа и несоответствие узла расчёту.",
+                        "recommendation": "1. Сверить количество болтов с расчётом узла.\n2. Привести вид и спецификацию к одному значению.",
+                        "normRef": "ГОСТ 21.502-2016 (пункт уточнить)",
+                        "confidence": "high",
+                        "page": 1,
+                        "bbox": [
+                            178,
+                            193,
+                            374,
+                            450
+                        ],
+                        "evidence": "Болты М16 — 6 шт."
                     },
                     {
-                        id: 'CAD-02',
-                        severity: 'critical',
-                        category: 'Спецификация металла',
-                        title: 'Несоответствие сечения уголка: L75x6 в спецификации и L80x6 на разрезе',
-                        location: 'Слой [СПЕЦИФИКАЦИЯ] • Разрез 2-2',
-                        visualType: 'cad_profile',
-                        explanation: 'В спецификации указан уголок L75x6 ГОСТ 8509-93, а на разрезе обозначен L80x6.',
-                        risks: 'Ошибка заказа металлопроката и несоответствие геометрических осей.',
-                        recommendation: '1. Проверить сортамент по расчётной схеме.\n2. Указать единое обозначение во всех таблицах и видах.',
-                        normRef: 'ГОСТ 8509-93, ГОСТ 21.502-2016'
+                        "id": "KM-02",
+                        "severity": "critical",
+                        "category": "Размеры",
+                        "title": "Размерная цепочка 60 + 90 + 90 + 60 = 300, а общий размер указан 320",
+                        "location": "Лист 2, узел 1, размеры по ширине фасонки",
+                        "explanation": "Четыре частных размера в сумме дают 300 мм, как и ширина фасонки в спецификации (−10×300×220), а общий размер на чертеже указан 320 мм.",
+                        "risks": "Фасонку могут изготовить не того размера.",
+                        "recommendation": "1. Определить верный размер (по спецификации 300 мм).\n2. Исправить общий размер.",
+                        "normRef": "ГОСТ 21.502-2016 (пункт уточнить)",
+                        "confidence": "high",
+                        "page": 1,
+                        "bbox": [
+                            22,
+                            294,
+                            62,
+                            349
+                        ],
+                        "evidence": "320"
                     },
                     {
-                        id: 'CAD-03',
-                        severity: 'warning',
-                        category: 'Оформление CAD',
-                        title: 'Наложение видового экрана на штамп и несоответствие масштаба',
-                        location: 'Лист Layout • Основная надпись',
-                        visualType: 'cad_layout',
-                        explanation: 'Рамка видового экрана пересекает основную надпись, а масштаб в штампе не согласован с видами.',
-                        risks: 'Наложение текста при печати в PDF и нарушение правил оформления.',
-                        recommendation: '1. Отодвинуть границы видового экрана от штампа.\n2. Заблокировать масштаб вида (Display Locked = Yes).',
-                        normRef: 'ГОСТ 2.302-68, ГОСТ Р 21.101-2020'
+                        "id": "KM-03",
+                        "severity": "warning",
+                        "category": "Спецификация металла",
+                        "title": "Профиль уголка: L75×6 на виде и L80×6 в спецификации",
+                        "location": "Лист 2, узел 1 ↔ спецификация металла, поз. 2",
+                        "explanation": "На виде у уголка подписано «2 L75×6», а в спецификации поз. 2 указан уголок L80×6 по ГОСТ 8509-93.",
+                        "risks": "Закупят не тот прокат, изменится геометрия узла.",
+                        "recommendation": "1. Сверить профиль с расчётной схемой.\n2. Указать одно обозначение на виде и в спецификации.",
+                        "normRef": "ГОСТ 8509-93",
+                        "confidence": "high",
+                        "page": 1,
+                        "bbox": [
+                            576,
+                            288,
+                            616,
+                            360
+                        ],
+                        "evidence": "L75×6"
+                    },
+                    {
+                        "id": "KM-04",
+                        "severity": "missing",
+                        "category": "Сварные швы",
+                        "title": "У сварного шва на правой кромке фасонки не указан катет",
+                        "location": "Лист 2, узел 1, шов справа от фасонки",
+                        "explanation": "Выноска со знаком углового шва есть, но на полке не указано значение катета, в отличие от шва внизу, где проставлено «Δ6».",
+                        "risks": "Сварщик выберет катет по своему усмотрению, возможна недостаточная прочность шва.",
+                        "recommendation": "1. Указать катет шва в обозначении (например, Δ6).\n2. Либо дать ссылку на общие указания по сварке.",
+                        "normRef": "ГОСТ 2.312-72 (пункт уточнить)",
+                        "confidence": "medium",
+                        "page": 1,
+                        "bbox": [
+                            327,
+                            490,
+                            455,
+                            690
+                        ],
+                        "evidence": ""
+                    },
+                    {
+                        "id": "KM-05",
+                        "severity": "missing",
+                        "category": "Оформление штампа",
+                        "title": "В основной надписи не заполнена строка «Н. контр.»",
+                        "location": "Лист 2, основная надпись (правый нижний угол)",
+                        "explanation": "Строки «Разраб.», «Пров.», «Т. контр.» и «ГИП» заполнены, а «Н. контр.» пустая.",
+                        "risks": "Комплект могут вернуть при приёмке.",
+                        "recommendation": "1. Передать лист на нормоконтроль.\n2. Заполнить фамилию, подпись и дату.",
+                        "normRef": "ГОСТ Р 21.101-2020 (пункт уточнить)",
+                        "confidence": "high",
+                        "page": 1,
+                        "bbox": [
+                            906,
+                            546,
+                            949,
+                            716
+                        ],
+                        "evidence": ""
                     }
                 ],
-                checklist: [
-                    { id: 'k1', label: 'Единый катет сварного шва Δ6', status: 'fail', note: 'Δ6 vs δ=8' },
-                    { id: 'k2', label: 'Единый профиль уголка в спецификации', status: 'fail', note: 'L75x6 vs L80x6' },
-                    { id: 'k3', label: 'Проверка видовых экранов и штампа', status: 'warn', note: 'Проверить границы печати' }
+                "checklist": [
+                    {
+                        "id": "k1",
+                        "label": "Количество крепежа на виде и в спецификации",
+                        "status": "fail",
+                        "note": "6 шт. против 8 шт."
+                    },
+                    {
+                        "id": "k2",
+                        "label": "Размерная цепочка узла",
+                        "status": "fail",
+                        "note": "60+90+90+60 = 300, указано 320"
+                    },
+                    {
+                        "id": "k3",
+                        "label": "Профиль уголка в спецификации",
+                        "status": "warn",
+                        "note": "L75×6 и L80×6"
+                    },
+                    {
+                        "id": "k4",
+                        "label": "Обозначения сварных швов",
+                        "status": "warn",
+                        "note": "У правого шва нет катета"
+                    },
+                    {
+                        "id": "k5",
+                        "label": "Основная надпись",
+                        "status": "warn",
+                        "note": "Не заполнена строка «Н. контр.»"
+                    }
                 ]
             }
         };
@@ -918,6 +1107,8 @@
                 return;
             }
 
+            const ndOld = document.getElementById('notDrawingNotice');
+            if (ndOld) ndOld.remove();
             uploadedFileObject = file;
             currentState.fileName = file.name;
             currentState.fileExt = ext;
@@ -948,14 +1139,17 @@
             uploadedFileObject = null;
             currentState.isDemoMode = true;
             currentState.demoType = type;
-            currentState.pdfPageImages = [];
             currentState.aiImages = [];
-            currentState.pdfTotalPages = 0;
+            currentState.pdfTotalPages = 1;
             currentState.aiError = '';
             currentState.dxfParsedData = null;
             currentState.dwgVersionInfo = null;
+            currentState.pdfTextItems = {};
 
             const src = type === 'cad' ? DEMO_CAD_DATA : DEMO_PDF_DATA;
+            // Демо показывает настоящий учебный чертёж; рамки замечаний заданы точными координатами
+            currentState.pdfPageImages = [{ pageNum: 1, dataUrl: src.image, width: 1680, height: 1188 }];
+            currentState.demoPdf = src.pdf;
             currentState.fileName = src.fileName;
             currentState.fileExt = src.fileExt;
             currentState.fileSize = src.fileSize;
@@ -977,21 +1171,23 @@
             let fullText = '';
             const pageImages = [];
             const aiImages = [];
+            const textItemsByPage = {};
             currentState.pdfTotalPages = pdf.numPages || 1;
             const maxPages = Math.min(pdf.numPages || 1, 8);
 
             for (let pageNum = 1; pageNum <= maxPages; pageNum++) {
                 try {
                     const page = await pdf.getPage(pageNum);
+                    let textContent = null;
                     try {
-                        const textContent = await page.getTextContent();
+                        textContent = await page.getTextContent();
                         const pageText = (textContent.items || []).map(item => item.str || '').join(' ');
                         fullText += `--- ЛИСТ ${pageNum} ---\n${pageText}\n\n`;
                     } catch (_) {
                         fullText += `--- ЛИСТ ${pageNum} (текст не извлечён) ---\n\n`;
                     }
 
-                    // Высокое разрешение для ИИ (JPEG), чтобы читались размеры и штамп
+                    // Одна и та же картинка идёт и ИИ, и в скриншоты замечаний: рамки от модели совпадают с тем, что видит пользователь
                     if (pageNum <= MAX_AI_PAGES) {
                         try {
                             const base = page.getViewport({ scale: 1 });
@@ -1004,38 +1200,17 @@
                             aiCtx.fillStyle = '#ffffff';
                             aiCtx.fillRect(0, 0, aiCanvas.width, aiCanvas.height);
                             await page.render({ canvasContext: aiCtx, viewport: vp }).promise;
-                            aiImages.push({
-                                pageNum,
-                                mime: 'image/jpeg',
-                                data: aiCanvas.toDataURL('image/jpeg', AI_IMAGE_QUALITY).split(',')[1]
-                            });
-                        } catch (_) {}
-                    }
-
-                    if (pageNum <= 2) {
-                        try {
-                            const viewport = page.getViewport({ scale: 1.15 });
-                            if (viewport.width > 0 && viewport.height > 0 && viewport.width < 3200) {
-                                const tempCanvas = document.createElement('canvas');
-                                tempCanvas.width = Math.round(viewport.width);
-                                tempCanvas.height = Math.round(viewport.height);
-                                const ctx = tempCanvas.getContext('2d');
-                                if (ctx) {
-                                    await page.render({ canvasContext: ctx, viewport }).promise;
-                                    pageImages.push({
-                                        pageNum,
-                                        dataUrl: tempCanvas.toDataURL('image/png'),
-                                        width: tempCanvas.width,
-                                        height: tempCanvas.height
-                                    });
-                                }
-                            }
+                            const dataUrl = aiCanvas.toDataURL('image/jpeg', AI_IMAGE_QUALITY);
+                            aiImages.push({ pageNum, mime: 'image/jpeg', data: dataUrl.split(',')[1] });
+                            pageImages.push({ pageNum, dataUrl, width: aiCanvas.width, height: aiCanvas.height });
+                            if (textContent) textItemsByPage[pageNum] = extractTextBoxes(textContent, vp);
                         } catch (_) {}
                     }
                 } catch (_) {}
             }
 
             currentState.pdfPageImages = pageImages;
+            currentState.pdfTextItems = textItemsByPage;
             currentState.aiImages = aiImages;
             return fullText.trim() || `Документ: ${file.name}. Текстовый слой отсутствует (скан или вектор без шрифтов).`;
         }
@@ -1227,263 +1402,278 @@
             ].join('\n');
         }
 
-        // Гарантированный генератор запасного скриншота (никогда не падает)
+
+        // ---------- Точные рамки: координаты текста на листе PDF ----------
+        // Для каждого текстового элемента PDF сохраняем его положение (в шкале 0..1000 относительно картинки листа).
+        function extractTextBoxes(textContent, vp) {
+            const out = [];
+            const nx = 1000 / vp.width, ny = 1000 / vp.height;
+            for (const it of (textContent.items || [])) {
+                const str = it.str;
+                if (!str || !str.trim()) continue;
+                const tx = pdfjsLib.Util.transform(vp.transform, it.transform);
+                const w = (it.width || 0) * vp.scale;
+                const wl = Math.hypot(tx[0], tx[1]) || 1;
+                const hl = Math.hypot(tx[2], tx[3]) || 1;
+                const h = hl; // высота шрифта в пикселях картинки
+                out.push({
+                    s: str,
+                    ox: (tx[4] - tx[2] / hl * h * 0.2) * nx, oy: (tx[5] - tx[3] / hl * h * 0.2) * ny,  // чуть ниже базовой линии
+                    dx: tx[0] / wl * w * nx, dy: tx[1] / wl * w * ny,                                    // вдоль строки
+                    ux: tx[2] / hl * h * 1.1 * nx, uy: tx[3] / hl * h * 1.1 * ny                         // вверх от базовой линии
+                });
+            }
+            return out;
+        }
+
+        function normTxt(v) {
+            return String(v || '').toLowerCase().replace(/ё/g, 'е').replace(/[\s ]+/g, '');
+        }
+
+        // Ищем цитату с листа среди текстов PDF. Если вхождений несколько, берём ближайшее к рамке ИИ.
+        function findEvidenceBox(evidence, pageNum, aiBox) {
+            const items = (currentState.pdfTextItems || {})[pageNum];
+            const ev = normTxt(evidence);
+            if (!items || !items.length || ev.length < 2) return null;
+            let cat = '';
+            const owner = [], offs = [], lens = [];
+            items.forEach((it, idx) => {
+                const t = normTxt(it.s);
+                lens[idx] = t.length;
+                for (let k = 0; k < t.length; k++) { owner.push(idx); offs.push(k); }
+                cat += t;
+            });
+            const starts = [];
+            for (let from = 0; starts.length < 60;) {
+                const pos = cat.indexOf(ev, from);
+                if (pos < 0) break;
+                starts.push(pos);
+                from = pos + 1;
+            }
+            if (!starts.length) return null;
+            const boxes = starts.map(pos => {
+                const seg = {};
+                for (let k = pos; k < pos + ev.length; k++) {
+                    const i = owner[k];
+                    if (!seg[i]) seg[i] = [offs[k], offs[k]];
+                    seg[i][1] = offs[k];
+                }
+                let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+                Object.keys(seg).forEach(key => {
+                    const it = items[key], n = lens[key] || 1;
+                    const t0 = seg[key][0] / n, t1 = (seg[key][1] + 1) / n;
+                    [[t0, 0], [t1, 0], [t0, 1], [t1, 1]].forEach(([t, up]) => {
+                        const px = it.ox + it.dx * t + it.ux * up, py = it.oy + it.dy * t + it.uy * up;
+                        x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py);
+                    });
+                });
+                const pad = 5;
+                return [Math.max(0, y0 - pad), Math.max(0, x0 - pad), Math.min(1000, y1 + pad), Math.min(1000, x1 + pad)];
+            });
+            if (aiBox) {
+                const cy = (aiBox[0] + aiBox[2]) / 2, cx = (aiBox[1] + aiBox[3]) / 2;
+                boxes.sort((a, b) => Math.hypot((a[1] + a[3]) / 2 - cx, (a[0] + a[2]) / 2 - cy) - Math.hypot((b[1] + b[3]) / 2 - cx, (b[0] + b[2]) / 2 - cy));
+                return boxes[0];
+            }
+            return boxes.length === 1 ? boxes[0] : null; // без подсказки от ИИ неоднозначную цитату не используем
+        }
+
+        // Уточняем рамки от ИИ по реальному тексту листа
+        function snapIssueBoxes(issues) {
+            const pages = Object.keys(currentState.pdfTextItems || {}).map(Number);
+            (issues || []).forEach(issue => {
+                const valid = Array.isArray(issue.bbox) && issue.bbox.length === 4 && issue.bbox.every(Number.isFinite);
+                const ai = valid ? issue.bbox : null;
+                issue.bboxSource = ai ? 'ai' : '';
+                if (!issue.evidence) return;
+                const tryPages = issue.page ? [Number(issue.page)] : pages;
+                for (const pg of tryPages) {
+                    const hit = findEvidenceBox(issue.evidence, pg, ai);
+                    if (hit) { issue.bbox = hit.map(Math.round); issue.page = pg; issue.bboxSource = 'text'; return; }
+                }
+            });
+        }
+
+        function wrapLines(ctx, text, maxW, maxLines) {
+            const words = String(text || '').split(/\s+/).filter(Boolean);
+            const lines = [];
+            let cur = '', i = 0;
+            for (; i < words.length; i++) {
+                const test = cur ? cur + ' ' + words[i] : words[i];
+                if (ctx.measureText(test).width > maxW && cur) {
+                    if (lines.length === maxLines - 1) { cur = cur + '…'; i = words.length; break; }
+                    lines.push(cur); cur = words[i];
+                } else cur = test;
+            }
+            if (cur) lines.push(cur);
+            return lines.slice(0, maxLines);
+        }
+
+        function loadImageOnce(url) {
+            currentState._imgCache = currentState._imgCache || {};
+            if (!currentState._imgCache[url]) {
+                currentState._imgCache[url] = new Promise(resolve => {
+                    const img = new Image();
+                    const t = setTimeout(() => resolve(null), 8000);
+                    img.onload = () => { clearTimeout(t); resolve(img); };
+                    img.onerror = () => { clearTimeout(t); resolve(null); };
+                    img.src = url;
+                });
+            }
+            return currentState._imgCache[url];
+        }
+
+        // Правая панель скриншота: заголовок, место, пояснение, норматив
+        function drawIssuePanel(ctx, issue, W) {
+            const px = 572, pw = W - px - 22;
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(px, 50, pw, 386);
+            ctx.fillStyle = '#dc2626';
+            ctx.fillRect(px, 50, pw, 6);
+            let y = 82;
+            ctx.fillStyle = '#0f172a';
+            ctx.font = 'bold 14px sans-serif';
+            wrapLines(ctx, issue.title || 'Замечание', pw - 28, 3).forEach(l => { ctx.fillText(l, px + 14, y); y += 19; });
+            y += 4;
+            ctx.fillStyle = '#64748b';
+            ctx.font = '11px sans-serif';
+            wrapLines(ctx, issue.location || '', pw - 28, 2).forEach(l => { ctx.fillText(l, px + 14, y); y += 15; });
+            y += 6;
+            ctx.fillStyle = '#334155';
+            ctx.font = '12px sans-serif';
+            wrapLines(ctx, issue.explanation || '', pw - 28, 7).forEach(l => { ctx.fillText(l, px + 14, y); y += 17; });
+            ctx.fillStyle = '#eff6ff';
+            ctx.fillRect(px + 10, 386, pw - 20, 40);
+            ctx.fillStyle = '#1e3a8a';
+            ctx.font = 'bold 11px monospace';
+            const nr = wrapLines(ctx, 'Норма: ' + (issue.normRef || 'СП РК / ГОСТ'), pw - 36, 2);
+            nr.forEach((l, k) => ctx.fillText(l, px + 18, 403 + k * 14));
+        }
+
+        // Запасной скриншот, когда картинки листа нет: честная карточка без выдуманного чертежа
         function createGuaranteedFallbackSnapshot(issue, index) {
             try {
                 const c = document.createElement('canvas');
-                c.width = 920;
-                c.height = 460;
+                c.width = 920; c.height = 460;
                 const ctx = c.getContext('2d');
                 if (!ctx) return '';
-
-                ctx.fillStyle = '#0f172a';
+                ctx.fillStyle = '#f1f5f9';
                 ctx.fillRect(0, 0, 920, 460);
-
-                // Сетка
-                ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
-                ctx.lineWidth = 1;
-                for (let x = 0; x < 920; x += 25) {
-                    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 460); ctx.stroke();
-                }
-                for (let y = 0; y < 460; y += 25) {
-                    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(920, y); ctx.stroke();
-                }
-
-                // Шапка
-                ctx.fillStyle = '#1e293b';
-                ctx.fillRect(0, 0, 920, 42);
-                ctx.fillStyle = '#fbbf24';
-                ctx.font = 'bold 13px monospace';
-                ctx.fillText(`BLUEPRINTCHECK v2.1 • СКРИНШОТ ОШИБКИ ${issue.id || 'ERR-0' + (index + 1)}`, 18, 26);
-
-                ctx.fillStyle = '#cbd5e1';
-                ctx.font = '12px monospace';
-                ctx.fillText(`Файл: ${currentState.fileName || 'Документ'}`, 520, 26);
-
-                // Схема узла с красным облаком ревизии
-                ctx.strokeStyle = '#38bdf8';
-                ctx.lineWidth = 2;
-                ctx.strokeRect(50, 80, 440, 320);
-
-                ctx.strokeStyle = '#94a3b8';
-                ctx.lineWidth = 1.5;
-                ctx.beginPath();
-                ctx.moveTo(90, 140); ctx.lineTo(450, 140);
-                ctx.moveTo(150, 140); ctx.lineTo(260, 340);
-                ctx.moveTo(390, 140); ctx.lineTo(290, 340);
-                ctx.stroke();
-
-                // Красное облако ревизии
-                ctx.fillStyle = 'rgba(239, 68, 68, 0.16)';
-                ctx.fillRect(195, 185, 165, 115);
-                ctx.strokeStyle = '#ef4444';
-                ctx.lineWidth = 3;
-                ctx.setLineDash([8, 4]);
-                ctx.strokeRect(195, 185, 165, 115);
-                ctx.setLineDash([]);
-
-                ctx.fillStyle = '#f87171';
-                ctx.font = 'bold 13px monospace';
-                ctx.fillText('! ЗОНА ЗАМЕЧАНИЯ', 212, 210);
-
-                // Правая карточка с пояснением и нормативом
-                ctx.fillStyle = '#ffffff';
-                ctx.fillRect(520, 80, 350, 320);
-                ctx.fillStyle = '#dc2626';
-                ctx.fillRect(520, 80, 350, 6);
-
                 ctx.fillStyle = '#0f172a';
-                ctx.font = 'bold 15px sans-serif';
-                const titleText = (issue.title || 'Выявлено несоответствие').slice(0, 44);
-                ctx.fillText(titleText, 536, 112);
+                ctx.fillRect(0, 0, 920, 38);
+                ctx.fillStyle = '#fbbf24';
+                ctx.font = 'bold 12px monospace';
+                ctx.fillText(`${(currentState.fileExt || '').toUpperCase()} • ${issue.id || 'ERR-0' + (index + 1)}`, 16, 24);
 
+                // Левая часть: пояснение, что картинки листа нет (ничего не рисуем «наугад»)
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(24, 50, 532, 386);
+                ctx.strokeStyle = '#cbd5e1';
+                ctx.setLineDash([6, 4]);
+                ctx.strokeRect(24.5, 50.5, 531, 385);
+                ctx.setLineDash([]);
                 ctx.fillStyle = '#475569';
-                ctx.font = '12px sans-serif';
-                const locText = `Узел: ${(issue.location || 'Лист проекта').slice(0, 46)}`;
-                ctx.fillText(locText, 536, 142);
+                ctx.font = 'bold 14px sans-serif';
+                ctx.fillText('Изображение листа недоступно', 48, 120);
+                ctx.font = '13px sans-serif';
+                let y = 150;
+                wrapLines(ctx, 'Для этого файла сайт не смог показать картинку чертежа, поэтому место ошибки не отмечено на рисунке.', 480, 3).forEach(l => { ctx.fillText(l, 48, y); y += 20; });
+                y += 14;
+                ctx.fillStyle = '#0f172a';
+                ctx.font = 'bold 13px sans-serif';
+                ctx.fillText('Где искать на чертеже:', 48, y); y += 22;
+                ctx.font = '13px sans-serif';
+                ctx.fillStyle = '#b91c1c';
+                wrapLines(ctx, issue.location || 'место не указано', 480, 4).forEach(l => { ctx.fillText(l, 48, y); y += 20; });
 
-                const expText = (issue.explanation || 'Требуется проверка параметров и норм.').slice(0, 115);
-                ctx.fillText(expText.slice(0, 48), 536, 178);
-                if (expText.length > 48) ctx.fillText(expText.slice(48, 96), 536, 198);
-                if (expText.length > 96) ctx.fillText(expText.slice(96, 140), 536, 218);
-
-                ctx.fillStyle = '#eff6ff';
-                ctx.fillRect(536, 315, 318, 66);
-                ctx.fillStyle = '#1e3a8a';
-                ctx.font = 'bold 11px monospace';
-                ctx.fillText('Норматив РК / СНГ:', 546, 336);
-                ctx.font = '11px monospace';
-                ctx.fillText((issue.normRef || 'СП РК / СТ РК / ГОСТ').slice(0, 44), 546, 358);
-
+                drawIssuePanel(ctx, issue, 920);
                 return c.toDataURL('image/png');
             } catch (_) {
                 return '';
             }
         }
 
-        // Отрисовка одного скриншота с жёсткой защитой try/catch
+        // Скриншот замечания: фрагмент листа вокруг ошибки с красной рамкой точно на ней
         async function buildSingleIssueScreenshot(issue, index) {
             const fallbackUrl = createGuaranteedFallbackSnapshot(issue, index);
-
             try {
+                const pages = currentState.pdfPageImages || [];
+                if (!pages.length) return fallbackUrl;
+                let pageObj = issue.page ? pages.find(pg => pg.pageNum === Number(issue.page)) : null;
+                if (!pageObj && !issue.page) pageObj = pages[0];
+                if (!pageObj || !pageObj.dataUrl) return fallbackUrl;
+                const img = await loadImageOnce(pageObj.dataUrl);
+                if (!img) return fallbackUrl;
+
                 const canvas = document.getElementById('snapshotCanvas');
                 if (!canvas) return fallbackUrl;
                 const ctx = canvas.getContext('2d');
                 if (!ctx) return fallbackUrl;
+                const W = canvas.width = 920, H = canvas.height = 460;
+                const AX = 24, AY = 50, AW = 532, AH = 386;
+                const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
 
-                const W = canvas.width = 920;
-                const H = canvas.height = 460;
+                ctx.fillStyle = '#f1f5f9';
+                ctx.fillRect(0, 0, W, H);
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(AX, AY, AW, AH);
 
-                // Если есть отрендеренная страница реального PDF
-                if (!currentState.isDemoMode && currentState.pdfPageImages.length > 0) {
-                    const pageObj = (issue.page && currentState.pdfPageImages.find(pg => pg.pageNum === Number(issue.page)))
-                        || currentState.pdfPageImages[index % currentState.pdfPageImages.length];
-                    if (pageObj && pageObj.dataUrl) {
-                        const imgUrl = await new Promise((resolve) => {
-                            const img = new Image();
-                            const timer = setTimeout(() => resolve(fallbackUrl), 1200);
-                            img.onload = () => {
-                                clearTimeout(timer);
-                                try {
-                                    ctx.fillStyle = '#f1f5f9';
-                                    ctx.fillRect(0, 0, W, H);
-                                    const safeW = img.width || 600;
-                                    const safeH = img.height || 800;
-                                    const scale = Math.min((W * 0.58) / safeW, (H - 64) / safeH);
-                                    const drawW = Math.max(100, safeW * scale);
-                                    const drawH = Math.max(100, safeH * scale);
-                                    ctx.drawImage(img, 24, 50, drawW, drawH);
+                const hasBox = Array.isArray(issue.bbox) && issue.bbox.length === 4 && issue.bbox.every(Number.isFinite)
+                    && issue.bbox[2] > issue.bbox[0] && issue.bbox[3] > issue.bbox[1];
+                let caption = '';
 
-                                    let boxX = 24 + drawW * 0.2;
-                                    let boxY = 50 + drawH * 0.25;
-                                    let boxW = Math.max(40, drawW * 0.45);
-                                    let boxH = Math.max(30, drawH * 0.25);
-                                    // Реальные координаты от ИИ: [ymin, xmin, ymax, xmax] в шкале 0..1000
-                                    if (Array.isArray(issue.bbox) && issue.bbox.length === 4 && issue.bbox.every(Number.isFinite)) {
-                                        const [y0, x0, y1, x1] = issue.bbox.map(v => Math.max(0, Math.min(1000, v)));
-                                        if (y1 > y0 && x1 > x0) {
-                                            boxX = 24 + drawW * x0 / 1000;
-                                            boxY = 50 + drawH * y0 / 1000;
-                                            boxW = Math.max(14, drawW * (x1 - x0) / 1000);
-                                            boxH = Math.max(14, drawH * (y1 - y0) / 1000);
-                                        }
-                                    }
-
-                                    ctx.fillStyle = 'rgba(220, 38, 38, 0.16)';
-                                    ctx.fillRect(boxX, boxY, boxW, boxH);
-                                    ctx.strokeStyle = '#dc2626';
-                                    ctx.lineWidth = 3;
-                                    ctx.setLineDash([7, 4]);
-                                    ctx.strokeRect(boxX, boxY, boxW, boxH);
-                                    ctx.setLineDash([]);
-
-                                    // Правая панель
-                                    ctx.fillStyle = '#0f172a';
-                                    ctx.fillRect(0, 0, W, 38);
-                                    ctx.fillStyle = '#fbbf24';
-                                    ctx.font = 'bold 12px monospace';
-                                    ctx.fillText(`${(currentState.fileExt || 'pdf').toUpperCase()} ЛИСТ ${pageObj.pageNum} • ${issue.id || 'ERR'}`, 16, 24);
-
-                                    ctx.fillStyle = '#ffffff';
-                                    ctx.fillRect(570, 52, 326, 384);
-                                    ctx.fillStyle = '#dc2626';
-                                    ctx.fillRect(570, 52, 326, 6);
-                                    ctx.fillStyle = '#0f172a';
-                                    ctx.font = 'bold 14px sans-serif';
-                                    ctx.fillText((issue.title || 'Замечание').slice(0, 38), 586, 84);
-                                    ctx.fillStyle = '#475569';
-                                    ctx.font = '12px sans-serif';
-                                    ctx.fillText((issue.explanation || '').slice(0, 44), 586, 120);
-                                    ctx.fillText((issue.explanation || '').slice(44, 88), 586, 140);
-                                    ctx.fillText((issue.explanation || '').slice(88, 132), 586, 160);
-
-                                    ctx.fillStyle = '#1e3a8a';
-                                    ctx.font = 'bold 11px monospace';
-                                    ctx.fillText(`Норма: ${(issue.normRef || 'СП РК / ГОСТ').slice(0, 36)}`, 586, 408);
-
-                                    resolve(canvas.toDataURL('image/png'));
-                                } catch (_) {
-                                    resolve(fallbackUrl);
-                                }
-                            };
-                            img.onerror = () => {
-                                clearTimeout(timer);
-                                resolve(fallbackUrl);
-                            };
-                            img.src = pageObj.dataUrl;
-                        });
-                        return imgUrl || fallbackUrl;
-                    }
-                }
-
-                // Если загружен реальный DXF с линиями
-                if (!currentState.isDemoMode && currentState.dxfParsedData && currentState.dxfParsedData.entities.length > 0) {
-                    ctx.fillStyle = '#0f172a';
-                    ctx.fillRect(0, 0, W, H);
-                    ctx.strokeStyle = '#38bdf8';
-                    ctx.lineWidth = 1.5;
-
-                    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-                    currentState.dxfParsedData.entities.forEach(e => {
-                        const x1 = Number.isFinite(e.x) ? e.x : 0;
-                        const y1 = Number.isFinite(e.y) ? e.y : 0;
-                        const x2 = Number.isFinite(e.x2) ? e.x2 : x1;
-                        const y2 = Number.isFinite(e.y2) ? e.y2 : y1;
-                        minX = Math.min(minX, x1, x2);
-                        minY = Math.min(minY, y1, y2);
-                        maxX = Math.max(maxX, x1, x2);
-                        maxY = Math.max(maxY, y1, y2);
-                    });
-
-                    const spanX = (maxX - minX) || 1000;
-                    const spanY = (maxY - minY) || 1000;
-                    const scale = Math.min(480 / spanX, 340 / spanY);
-
-                    currentState.dxfParsedData.entities.slice(0, 120).forEach(e => {
-                        const x1 = 40 + ((Number.isFinite(e.x) ? e.x : 0) - minX) * scale;
-                        const y1 = 410 - ((Number.isFinite(e.y) ? e.y : 0) - minY) * scale;
-                        const x2 = 40 + ((Number.isFinite(e.x2) ? e.x2 : (e.x || 0)) - minX) * scale;
-                        const y2 = 410 - ((Number.isFinite(e.y2) ? e.y2 : (e.y || 0)) - minY) * scale;
-                        ctx.beginPath();
-                        ctx.moveTo(x1, y1);
-                        ctx.lineTo(x2, y2);
-                        ctx.stroke();
-                    });
-
-                    ctx.strokeStyle = '#ef4444';
-                    ctx.lineWidth = 2.5;
+                if (hasBox) {
+                    const [y0, x0, y1, x1] = issue.bbox.map(v => Math.max(0, Math.min(1000, v)));
+                    const bx = x0 / 1000 * iw, by = y0 / 1000 * ih, bw = Math.max(8, (x1 - x0) / 1000 * iw), bh = Math.max(8, (y1 - y0) / 1000 * ih);
+                    const aspect = AW / AH;
+                    let cw = Math.max(bw * 3.2, iw * 0.30), ch = cw / aspect;
+                    if (ch < bh * 2.4) { ch = bh * 2.4; cw = ch * aspect; }
+                    if (cw > iw) { cw = iw; ch = cw / aspect; }
+                    if (ch > ih) { ch = ih; cw = ch * aspect; }
+                    let cx = bx + bw / 2 - cw / 2, cy = by + bh / 2 - ch / 2;
+                    cx = Math.max(0, Math.min(iw - cw, cx));
+                    cy = Math.max(0, Math.min(ih - ch, cy));
+                    ctx.save();
+                    ctx.beginPath(); ctx.rect(AX, AY, AW, AH); ctx.clip();
+                    ctx.imageSmoothingQuality = 'high';
+                    ctx.drawImage(img, cx, cy, cw, ch, AX, AY, AW, AH);
+                    const k = AW / cw;
+                    const rx = AX + (bx - cx) * k, ry = AY + (by - cy) * k, rw = Math.max(16, bw * k), rh = Math.max(16, bh * k);
+                    ctx.fillStyle = 'rgba(220, 38, 38, 0.14)';
+                    ctx.fillRect(rx, ry, rw, rh);
+                    ctx.strokeStyle = '#dc2626';
+                    ctx.lineWidth = 3;
                     ctx.setLineDash([7, 4]);
-                    ctx.strokeRect(120, 140, 170, 110);
+                    ctx.strokeRect(rx, ry, rw, rh);
                     ctx.setLineDash([]);
-
-                    ctx.fillStyle = '#020617';
-                    ctx.fillRect(0, 0, W, 38);
-                    ctx.fillStyle = '#fbbf24';
-                    ctx.font = 'bold 12px monospace';
-                    ctx.fillText(`DXF VIEWPORT • ${issue.id || 'DXF-01'}`, 16, 24);
-
-                    ctx.fillStyle = '#ffffff';
-                    ctx.fillRect(570, 52, 326, 384);
-                    ctx.fillStyle = '#dc2626';
-                    ctx.fillRect(570, 52, 326, 6);
-                    ctx.fillStyle = '#0f172a';
-                    ctx.font = 'bold 14px sans-serif';
-                    ctx.fillText((issue.title || 'Замечание DXF').slice(0, 38), 586, 84);
-                    ctx.fillStyle = '#475569';
+                    ctx.restore();
+                    caption = cw < iw * 0.95 ? 'увеличенный фрагмент листа' : 'весь лист';
+                } else {
+                    // Координат нет: показываем лист целиком и честно говорим, что точное место не определено
+                    const sc = Math.min(AW / iw, AH / ih);
+                    const dw = iw * sc, dh = ih * sc;
+                    ctx.drawImage(img, AX + (AW - dw) / 2, AY + (AH - dh) / 2, dw, dh);
+                    ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
+                    ctx.fillRect(AX, AY + AH - 30, AW, 30);
+                    ctx.fillStyle = '#fde68a';
                     ctx.font = '12px sans-serif';
-                    ctx.fillText((issue.explanation || '').slice(0, 44), 586, 122);
-                    ctx.fillText((issue.explanation || '').slice(44, 88), 586, 142);
-
-                    return canvas.toDataURL('image/png') || fallbackUrl;
+                    ctx.fillText('Точное место на листе определить не удалось: смотрите описание справа', AX + 12, AY + AH - 10);
+                    caption = 'лист целиком, без рамки';
                 }
 
-                return fallbackUrl;
+                ctx.fillStyle = '#0f172a';
+                ctx.fillRect(0, 0, W, 38);
+                ctx.fillStyle = '#fbbf24';
+                ctx.font = 'bold 12px monospace';
+                ctx.fillText(`${(currentState.fileExt || 'pdf').toUpperCase()} ЛИСТ ${pageObj.pageNum} • ${issue.id || 'ERR'} • ${caption}`, 16, 24);
+                drawIssuePanel(ctx, issue, W);
+                return canvas.toDataURL('image/png') || fallbackUrl;
             } catch (_) {
                 return fallbackUrl;
             }
         }
 
-        // Генерация скриншотов с жёстким таймаутом-предохранителем (4000 мс)
+        // Генерация скриншотов с таймаутом-предохранителем (20 с)
         async function attachScreenshotsSafe(issues) {
             const list = Array.isArray(issues) ? issues : [];
             if (list.length === 0) return;
@@ -1506,7 +1696,7 @@
                         }
                     });
                     resolve();
-                }, 4000);
+                }, 20000);
             });
 
             await Promise.race([generateAll(), timeoutGuard]);
@@ -1683,6 +1873,7 @@
                 }
                 currentState.aiStage = st.stage ? `${st.stage}${st.model ? ' · ' + st.model : ''}${st.chars ? ' · ' + st.chars + ' симв.' : ''}` : '';
                 if (st.status === 'done') {
+                    if (st.report && st.report.notDrawing) return st.report;
                     if (!st.report || !Array.isArray(st.report.issues)) throw new Error('Некорректный ответ сервера');
                     if (Array.isArray(st.report.previewPages) && st.report.previewPages.length) {
                         currentState.pdfPageImages = st.report.previewPages.map(p => ({
@@ -1735,6 +1926,7 @@
 
             let reportObj = null;
             let usedAI = false;
+            let notDrawingInfo = null;
 
             try {
                 // Этап 01
@@ -1796,6 +1988,8 @@
                     } finally {
                         clearInterval(aiTicker);
                     }
+                    if (reportObj && reportObj.notDrawing) { notDrawingInfo = reportObj; return; }
+                    if (reportObj && usedAI) snapIssueBoxes(reportObj.issues);
                     if (!reportObj) {
                         reportObj = buildLocalNormReport(currentState.extractedText, currentState.fileName, currentState.fileExt);
                     }
@@ -1816,6 +2010,7 @@
                 reportObj = buildLocalNormReport(currentState.extractedText, currentState.fileName, currentState.fileExt);
                 await attachScreenshotsSafe(reportObj.issues);
             } finally {
+                if (notDrawingInfo) { showNotDrawing(notDrawingInfo); return; }
                 // Гарантированный переход к отчёту в любом сценарии
                 if (!reportObj || !Array.isArray(reportObj.issues)) {
                     reportObj = DEMO_PDF_DATA.report;
@@ -1835,8 +2030,9 @@
                 <div class="min-w-0"><strong>${title}</strong><p class="mt-0.5 text-xs sm:text-sm opacity-90">${text}</p></div>${btn || ''}</div>`;
             let html = '';
             if (currentState.isDemoMode) {
+                const dl = currentState.demoPdf ? `<a href="${esc(currentState.demoPdf)}" download class="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold text-sm flex-shrink-0">Скачать этот чертёж (PDF)</a>` : '';
                 html += note('bg-amber-50 border-amber-200 text-amber-950', 'Это пример отчёта, а не результат работы ИИ',
-                    'Загрузите свой чертёж в PDF, чтобы получить настоящую проверку.');
+                    'Чертёж учебный, ошибки в него заложены заранее, а рамки показывают их точное место. Скачайте этот PDF и загрузите его на сайт, чтобы увидеть настоящую проверку ИИ.', dl);
             } else if (!usedRealAI) {
                 const why = currentState.aiError ? ` Причина: ${esc(currentState.aiError)}` : '';
                 const canRetry = !!uploadedFileObject;
@@ -1848,6 +2044,32 @@
                     'Остальные листы учтены только по извлечённому тексту. Для полной проверки загрузите оставшиеся листы отдельным файлом.');
             }
             box.innerHTML = html;
+        }
+
+
+        // Файл не чертёж: отчёт не строим, возвращаем на экран загрузки с объяснением
+        function showNotDrawing(info) {
+            const name = currentState.fileName || 'файл';
+            uploadedFileObject = null;
+            document.getElementById('docInput').value = '';
+            document.getElementById('selectedFileCard').classList.add('hidden');
+            document.getElementById('dwgNoticeBox').classList.add('hidden');
+            document.getElementById('processingSection').classList.add('hidden');
+            document.getElementById('reportSection').classList.add('hidden');
+            document.getElementById('resetBtn').classList.add('hidden');
+            const up = document.getElementById('uploadSection');
+            up.classList.remove('hidden');
+            const old = document.getElementById('notDrawingNotice');
+            if (old) old.remove();
+            up.insertAdjacentHTML('afterbegin', `<div id="notDrawingNotice" class="p-5 rounded-2xl border border-amber-300 bg-amber-50 text-amber-950 flex flex-wrap items-start justify-between gap-4">
+                <div class="min-w-0 flex-1">
+                    <strong class="text-base">Это не похоже на чертёж, поэтому отчёт не сформирован</strong>
+                    <p class="mt-1 text-sm">Файл «${esc(name)}»: ${esc(info.reason || 'содержимое не относится к чертежам.')}</p>
+                    <p class="mt-2 text-sm text-amber-900">Загрузите чертёж или проектный лист в формате PDF, DXF или DWG. Эта попытка не потратила ваш часовой лимит проверок.</p>
+                </div>
+                <button type="button" onclick="document.getElementById('docInput').click()" class="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold text-sm flex-shrink-0">Выбрать другой файл</button>
+            </div>`);
+            try { up.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (_) {}
         }
 
         function retryWithAI() {
@@ -1873,7 +2095,7 @@
                 badge.textContent = `Gemini AI • ${currentState.fileExt.toUpperCase()}`;
                 badge.className = 'px-2.5 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-semibold';
             } else if (currentState.isDemoMode) {
-                badge.textContent = currentState.demoType === 'cad' ? 'Демо CAD • Эталонный разбор' : 'Демо PDF • Эталонный разбор';
+                badge.textContent = currentState.demoType === 'cad' ? 'Пример • КМ, узел фермы' : 'Пример • АР, план этажа';
                 badge.className = 'px-2.5 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-xs font-semibold';
             } else if (currentState.aiError) {
                 badge.textContent = `ИИ недоступен • упрощённая локальная проверка • ${currentState.fileExt.toUpperCase()}`;
@@ -2068,6 +2290,8 @@
             document.getElementById('reportSection').classList.add('hidden');
             document.getElementById('uploadSection').classList.remove('hidden');
             document.getElementById('resetBtn').classList.add('hidden');
+            const nd = document.getElementById('notDrawingNotice');
+            if (nd) nd.remove();
         }
 
         function downloadHtmlReport() {
