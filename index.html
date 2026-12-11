@@ -1227,6 +1227,352 @@
         }
 
         // Парсер DXF (слои LAYER, тексты TEXT/MTEXT, размеры DIMENSION, линии/круги)
+
+        // ================= Резервный путь: DXF → картинки → PDF прямо в браузере =================
+        // Включается, когда сервер не смог прочитать чертёж или не умеет CAD. DWG здесь не читается (формат бинарный и закрытый).
+        function dxfDecode(buf) {
+            let t = new TextDecoder('utf-8').decode(buf);
+            if (t.includes('\uFFFD')) { try { t = new TextDecoder('windows-1251').decode(buf); } catch (_) {} }
+            return t;
+        }
+        function dxfCleanText(s) {
+            return String(s || '')
+                .replace(/\\U\+([0-9A-Fa-f]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
+                .replace(/\\P/gi, '\n').replace(/\\~/g, ' ')
+                .replace(/\\[ACFfHQTWpLlOoKk][^;\\]*;/g, '').replace(/\\S([^;^\\]*)[\^\/#]([^;]*);/g, '$1/$2')
+                .replace(/\\\\/g, '\\').replace(/[{}]/g, '')
+                .replace(/%%[cC]/g, 'Ø').replace(/%%[dD]/g, '°').replace(/%%[pP]/g, '±')
+                .replace(/%%[uUoO]/g, '').trim();
+        }
+
+        // Разбор ASCII DXF: возвращает { prims, texts, dims, layers, count }
+        function parseDxfGeometry(text) {
+            const L = text.split(/\r?\n/);
+            const recs = [];           // записи верхнего уровня: { t, g:[[code,val],...], sec }
+            let sec = '', cur = null;
+            for (let i = 0; i + 1 < L.length; i += 2) {
+                const code = parseInt(L[i].trim(), 10);
+                const val = L[i + 1].replace(/^\s+|\s+$/g, '');
+                if (Number.isNaN(code)) continue;
+                if (code === 0) {
+                    if (val === 'SECTION') { cur = { t: 'SECTION', g: [], sec: '' }; recs.push(cur); continue; }
+                    cur = { t: val, g: [], sec };
+                    recs.push(cur);
+                    if (val === 'ENDSEC') sec = '';
+                } else if (cur) {
+                    cur.g.push([code, val]);
+                    if (cur.t === 'SECTION' && code === 2) { sec = val; cur.sec = val; }
+                }
+            }
+            const get = (e, c, d) => { for (const p of e.g) if (p[0] === c) return p[1]; return d; };
+            const num = (e, c, d) => { const v = get(e, c); const n = v === undefined ? NaN : parseFloat(v); return Number.isFinite(n) ? n : d; };
+            const all = (e, c) => e.g.filter(p => p[0] === c).map(p => p[1]);
+
+            // блоки и сущности
+            const blocks = {}, top = [];
+            let curBlock = null;
+            for (let i = 0; i < recs.length; i++) {
+                const r = recs[i];
+                if (r.t === 'BLOCK' && r.sec === 'BLOCKS') { curBlock = { name: get(r, 2, ''), bx: num(r, 10, 0), by: num(r, 20, 0), ents: [] }; blocks[curBlock.name] = curBlock; continue; }
+                if (r.t === 'ENDBLK') { curBlock = null; continue; }
+                let target = null;
+                if (r.sec === 'BLOCKS' && curBlock) target = curBlock.ents;
+                else if (r.sec === 'ENTITIES') target = top;
+                if (!target) continue;
+                if (r.t === 'POLYLINE') {
+                    r.verts = [];
+                    while (i + 1 < recs.length && recs[i + 1].t === 'VERTEX') { i++; r.verts.push(recs[i]); }
+                    if (i + 1 < recs.length && recs[i + 1].t === 'SEQEND') i++;
+                } else if (r.t === 'SEQEND') continue;
+                target.push(r);
+            }
+
+            const prims = [], texts = [], dims = [];
+            const layers = new Set();
+            let count = 0;
+            const MAXP = 600000;
+            const mul = (M, N) => [M[0] * N[0] + M[2] * N[1], M[1] * N[0] + M[3] * N[1], M[0] * N[2] + M[2] * N[3], M[1] * N[2] + M[3] * N[3], M[0] * N[4] + M[2] * N[5] + M[4], M[1] * N[4] + M[3] * N[5] + M[5]];
+            const ap = (M, x, y) => [M[0] * x + M[2] * y + M[4], M[1] * x + M[3] * y + M[5]];
+            const ID = [1, 0, 0, 1, 0, 0];
+            const arcPts = (cx, cy, r, a0, a1, n) => { const pts = []; for (let k = 0; k <= n; k++) { const a = a0 + (a1 - a0) * k / n; pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]); } return pts; };
+            const bulgeSeg = (p, q, b) => {
+                if (!b) return [q];
+                const dx = q[0] - p[0], dy = q[1] - p[1], d = Math.hypot(dx, dy);
+                if (d < 1e-9) return [q];
+                const th = 4 * Math.atan(b), rr = d / (2 * Math.sin(th / 2));
+                const mx = (p[0] + q[0]) / 2, my = (p[1] + q[1]) / 2;
+                const h = rr * Math.cos(th / 2);
+                const cx = mx - h * dy / d, cy = my + h * dx / d;
+                const a0 = Math.atan2(p[1] - cy, p[0] - cx);
+                const n = Math.max(4, Math.ceil(Math.abs(th) / (Math.PI / 18)));
+                const out = [];
+                for (let k = 1; k <= n; k++) { const a = a0 + th * k / n; out.push([cx + Math.abs(rr) * Math.cos(a), cy + Math.abs(rr) * Math.sin(a)]); }
+                out[out.length - 1] = q;
+                return out;
+            };
+            const addLine = (M, pts) => { if (pts.length < 2) return; prims.push({ k: 'L', p: pts.map(p => ap(M, p[0], p[1])) }); };
+            const addText = (M, e, raw, x, y, h, rot, hal, vAnchor) => {
+                const s = dxfCleanText(raw);
+                if (!s) return;
+                const lines = s.split('\n');
+                const cr = Math.cos(rot), sr = Math.sin(rot);
+                // направление вдоль строки и «вверх» в мировых координатах после трансформации
+                const o = ap(M, x, y);
+                const dirV = [M[0] * cr + M[2] * sr, M[1] * cr + M[3] * sr];
+                const upV = [M[0] * -sr + M[2] * cr, M[1] * -sr + M[3] * cr];
+                const sc = Math.hypot(upV[0], upV[1]) || 1;
+                const hh = h * sc, ang = Math.atan2(dirV[1], dirV[0]);
+                const dn = Math.hypot(dirV[0], dirV[1]) || 1;
+                const dx = dirV[0] / dn, dy = dirV[1] / dn, ux = -dy, uy = dx;
+                const lh = hh * 1.35, n = lines.length;
+                let v0 = 0;
+                if (vAnchor === 'top') v0 = -hh; else if (vAnchor === 'mid') v0 = (n - 1) * lh / 2 - hh / 2; else v0 = (n - 1) * lh;
+                lines.forEach((ln, i) => {
+                    if (!ln.trim()) return;
+                    const w = ln.length * hh * 0.58;
+                    let u = 0; if (hal === 1) u = -w / 2; else if (hal === 2) u = -w;
+                    const v = v0 - i * lh;
+                    const t = { k: 'T', s: ln, x: o[0] + dx * u + ux * v, y: o[1] + dy * u + uy * v, h: hh, rot: ang, w };
+                    prims.push(t); texts.push(t);
+                });
+            };
+
+            const emit = (e, M, depth) => {
+                if (count > MAXP) return;
+                count++;
+                const lay = get(e, 8, '0'); layers.add(lay);
+                switch (e.t) {
+                    case 'LINE': addLine(M, [[num(e, 10, 0), num(e, 20, 0)], [num(e, 11, 0), num(e, 21, 0)]]); break;
+                    case 'LWPOLYLINE': {
+                        const pts = [], bl = [];
+                        for (const [c, v] of e.g) {
+                            if (c === 10) { pts.push([parseFloat(v), 0]); bl.push(0); }
+                            else if (c === 20 && pts.length) pts[pts.length - 1][1] = parseFloat(v);
+                            else if (c === 42 && bl.length) bl[bl.length - 1] = parseFloat(v);
+                        }
+                        const closed = (num(e, 70, 0) & 1) === 1;
+                        const out = pts.length ? [pts[0]] : [];
+                        for (let k = 0; k < pts.length - 1; k++) out.push(...bulgeSeg(pts[k], pts[k + 1], bl[k]));
+                        if (closed && pts.length > 2) out.push(...bulgeSeg(pts[pts.length - 1], pts[0], bl[bl.length - 1]));
+                        addLine(M, out); break;
+                    }
+                    case 'POLYLINE': {
+                        const vs = (e.verts || []).filter(v => (num(v, 70, 0) & 16) === 0 || true).map(v => ({ p: [num(v, 10, 0), num(v, 20, 0)], b: num(v, 42, 0) }));
+                        const closed = (num(e, 70, 0) & 1) === 1;
+                        const out = vs.length ? [vs[0].p] : [];
+                        for (let k = 0; k < vs.length - 1; k++) out.push(...bulgeSeg(vs[k].p, vs[k + 1].p, vs[k].b));
+                        if (closed && vs.length > 2) out.push(...bulgeSeg(vs[vs.length - 1].p, vs[0].p, vs[vs.length - 1].b));
+                        addLine(M, out); break;
+                    }
+                    case 'CIRCLE': addLine(M, arcPts(num(e, 10, 0), num(e, 20, 0), num(e, 40, 0), 0, Math.PI * 2, 48)); break;
+                    case 'ARC': {
+                        let a0 = num(e, 50, 0) * Math.PI / 180, a1 = num(e, 51, 360) * Math.PI / 180;
+                        while (a1 <= a0) a1 += Math.PI * 2;
+                        addLine(M, arcPts(num(e, 10, 0), num(e, 20, 0), num(e, 40, 0), a0, a1, Math.max(8, Math.ceil((a1 - a0) / (Math.PI / 24))))); break;
+                    }
+                    case 'ELLIPSE': {
+                        const cx = num(e, 10, 0), cy = num(e, 20, 0), mx = num(e, 11, 1), my = num(e, 21, 0), ra = num(e, 40, 1);
+                        const t0 = num(e, 41, 0), t1 = num(e, 42, Math.PI * 2), pts = [];
+                        const end = t1 <= t0 ? t1 + Math.PI * 2 : t1;
+                        for (let k = 0; k <= 48; k++) { const t = t0 + (end - t0) * k / 48; pts.push([cx + mx * Math.cos(t) - my * ra * Math.sin(t), cy + my * Math.cos(t) + mx * ra * Math.sin(t)]); }
+                        addLine(M, pts); break;
+                    }
+                    case 'SOLID': case 'TRACE': {
+                        const p = [[num(e, 10, 0), num(e, 20, 0)], [num(e, 11, 0), num(e, 21, 0)], [num(e, 13, 0), num(e, 23, 0)], [num(e, 12, 0), num(e, 22, 0)]];
+                        addLine(M, [...p, p[0]]); break;
+                    }
+                    case 'SPLINE': case 'LEADER': {
+                        const xs = all(e, 10).map(parseFloat), ys = all(e, 20).map(parseFloat);
+                        addLine(M, xs.map((x, k) => [x, ys[k] || 0])); break;
+                    }
+                    case 'TEXT': case 'ATTRIB': {
+                        if (e.t === 'ATTRIB' && (num(e, 70, 0) & 1)) break;
+                        const hal = num(e, 72, 0);
+                        const useAlign = hal && get(e, 11) !== undefined;
+                        addText(M, e, get(e, 1, ''), useAlign ? num(e, 11, 0) : num(e, 10, 0), useAlign ? num(e, 21, 0) : num(e, 20, 0), num(e, 40, 2.5), num(e, 50, 0) * Math.PI / 180, hal === 1 || hal === 4 ? 1 : hal === 2 ? 2 : 0, 'bot');
+                        break;
+                    }
+                    case 'MTEXT': {
+                        const raw = all(e, 3).join('') + get(e, 1, '');
+                        const att = num(e, 71, 1);
+                        const rot = get(e, 11) !== undefined ? Math.atan2(num(e, 21, 0), num(e, 11, 1)) : num(e, 50, 0) * Math.PI / 180;
+                        addText(M, e, raw, num(e, 10, 0), num(e, 20, 0), num(e, 40, 2.5), rot, [1, 4, 7].includes(att) ? 0 : [2, 5, 8].includes(att) ? 1 : 2, att <= 3 ? 'top' : att <= 6 ? 'mid' : 'bot');
+                        break;
+                    }
+                    case 'DIMENSION': {
+                        const bn = get(e, 2, ''), meas = num(e, 42, NaN), ov = get(e, 1, '');
+                        dims.push({ m: Number.isFinite(meas) ? Math.round(meas * 100) / 100 : null, t: dxfCleanText(ov) });
+                        if (bn && blocks[bn] && depth < 5) { for (const ch of blocks[bn].ents) emit(ch, M, depth + 1); }
+                        else if (ov && ov !== '<>') addText(M, e, ov, num(e, 11, 0), num(e, 21, 0), 2.5, 0, 1, 'bot');
+                        break;
+                    }
+                    case 'INSERT': {
+                        const b = blocks[get(e, 2, '')];
+                        if (!b || depth >= 5) break;
+                        const sx = num(e, 41, 1), sy = num(e, 42, sx), r = num(e, 50, 0) * Math.PI / 180;
+                        const c = Math.cos(r), s = Math.sin(r);
+                        const T = [c * sx, s * sx, -s * sy, c * sy, num(e, 10, 0), num(e, 20, 0)];
+                        const N = mul(M, mul(T, [1, 0, 0, 1, -b.bx, -b.by]));
+                        for (const ch of b.ents) emit(ch, N, depth + 1);
+                        break;
+                    }
+                    default: break;
+                }
+            };
+            for (const e of top) emit(e, ID, 0);
+            return { prims, texts, dims, layers: [...layers], count, blockCount: Object.keys(blocks).length };
+        }
+
+        // Границы видимой области чертежа с защитой от далёких «потерянных» объектов
+        function dxfBounds(prims) {
+            const xs = [], ys = [];
+            for (const p of prims) {
+                if (p.k === 'L') for (const q of p.p) { xs.push(q[0]); ys.push(q[1]); }
+                else { xs.push(p.x, p.x + Math.cos(p.rot) * p.w); ys.push(p.y, p.y + Math.sin(p.rot) * p.w); }
+            }
+            if (!xs.length) return null;
+            xs.sort((a, b) => a - b); ys.sort((a, b) => a - b);
+            const pick = (a) => {
+                const lo = a[Math.floor(a.length * 0.01)], hi = a[Math.min(a.length - 1, Math.floor(a.length * 0.99))];
+                const R = Math.max(hi - lo, 1e-6);
+                return [a[0] >= lo - 3 * R ? a[0] : lo - 0.05 * R, a[a.length - 1] <= hi + 3 * R ? a[a.length - 1] : hi + 0.05 * R];
+            };
+            const [x0, x1] = pick(xs), [y0, y1] = pick(ys);
+            return { x0, x1: Math.max(x1, x0 + 1), y0, y1: Math.max(y1, y0 + 1) };
+        }
+
+        // Рисуем вид на canvas; возвращает { dataUrl, width, height, textItems } в шкале 0..1000
+        function renderDxfView(prims, view, longSide, withText) {
+            const dx = view.x1 - view.x0, dy = view.y1 - view.y0;
+            const ratio = dx / dy;
+            let W, H;
+            if (ratio >= 1) { W = longSide; H = Math.max(200, Math.round(longSide / ratio)); } else { H = longSide; W = Math.max(200, Math.round(longSide * ratio)); }
+            const s = W / dx;
+            const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+            const ctx = cv.getContext('2d');
+            ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+            ctx.strokeStyle = '#111'; ctx.fillStyle = '#111'; ctx.lineWidth = Math.max(1, W / 1700);
+            ctx.lineJoin = 'round';
+            const X = x => (x - view.x0) * s, Y = y => H - (y - view.y0) * s;
+            for (const p of prims) {
+                if (p.k !== 'L') continue;
+                let minx = 1e18, maxx = -1e18, miny = 1e18, maxy = -1e18;
+                for (const q of p.p) { if (q[0] < minx) minx = q[0]; if (q[0] > maxx) maxx = q[0]; if (q[1] < miny) miny = q[1]; if (q[1] > maxy) maxy = q[1]; }
+                if (maxx < view.x0 || minx > view.x1 || maxy < view.y0 || miny > view.y1) continue;
+                ctx.beginPath(); ctx.moveTo(X(p.p[0][0]), Y(p.p[0][1]));
+                for (let k = 1; k < p.p.length; k++) ctx.lineTo(X(p.p[k][0]), Y(p.p[k][1]));
+                ctx.stroke();
+            }
+            const items = [];
+            if (withText) for (const t of prims) {
+                if (t.k !== 'T') continue;
+                const cx = t.x + Math.cos(t.rot) * t.w / 2, cy = t.y + Math.sin(t.rot) * t.w / 2;
+                if (cx < view.x0 || cx > view.x1 || cy < view.y0 || cy > view.y1) continue;
+                const hp = t.h * s;
+                ctx.save();
+                ctx.translate(X(t.x), Y(t.y)); ctx.rotate(-t.rot);
+                if (hp >= 2.5) { ctx.font = `${hp}px sans-serif`; ctx.textBaseline = 'alphabetic'; ctx.fillText(t.s, 0, 0); }
+                else { ctx.fillStyle = '#777'; ctx.fillRect(0, -hp, t.w * s, Math.max(1, hp)); ctx.fillStyle = '#111'; }
+                ctx.restore();
+                // положение надписи в шкале 0..1000 для привязки рамок по тексту
+                const ox = X(t.x), oy = Y(t.y), c = Math.cos(t.rot), sn = Math.sin(t.rot);
+                const nx = 1000 / W, ny = 1000 / H, wl = t.w * s, hl = t.h * s * 1.1;
+                items.push({ s: t.s, ox: (ox + sn * hp * 0.2) * nx, oy: (oy + c * hp * 0.2) * ny, dx: c * wl * nx, dy: -sn * wl * ny, ux: -sn * hl * nx, uy: -c * hl * ny });
+            }
+            return { dataUrl: cv.toDataURL('image/jpeg', 0.85), width: W, height: H, textItems: items, canvas: cv };
+        }
+
+        // Собираем набор страниц: общий вид + при большом числе объектов 4 увеличенных фрагмента
+        function buildDxfPages(geo) {
+            const b = dxfBounds(geo.prims);
+            if (!b) throw new Error('в файле нет геометрии, которую можно нарисовать');
+            const padX = (b.x1 - b.x0) * 0.03, padY = (b.y1 - b.y0) * 0.03;
+            const full = { x0: b.x0 - padX, x1: b.x1 + padX, y0: b.y0 - padY, y1: b.y1 + padY };
+            const pages = [];
+            const ov = renderDxfView(geo.prims, full, 2000, true);
+            pages.push({ ...ov, label: 'общий вид всего чертежа' });
+            if (geo.prims.length > 600) {
+                const names = ['верхняя левая часть', 'верхняя правая часть', 'нижняя левая часть', 'нижняя правая часть'];
+                const dx = full.x1 - full.x0, dy = full.y1 - full.y0, o = 0.06;
+                let k = 0;
+                for (const row of [1, 0]) for (const col of [0, 1]) {
+                    const v = { x0: full.x0 + dx * Math.max(0, col * 0.5 - o), x1: full.x0 + dx * Math.min(1, (col + 1) * 0.5 + o),
+                                y0: full.y0 + dy * Math.max(0, row * 0.5 - o), y1: full.y0 + dy * Math.min(1, (row + 1) * 0.5 + o) };
+                    pages.push({ ...renderDxfView(geo.prims, v, 1800, true), label: 'увеличенный фрагмент: ' + names[k++] });
+                }
+            }
+            return pages;
+        }
+
+        function dxfSummaryText(geo, fileName) {
+            const uniq = []; const seen = new Set();
+            for (const t of geo.texts) { const k = t.s.trim(); if (k && !seen.has(k)) { seen.add(k); uniq.push(k); } }
+            const dimLines = geo.dims.slice(0, 200).map(d => `размер: измерено ${d.m === null ? '?' : d.m}${d.t && d.t !== '<>' ? ', подпись «' + d.t + '»' : ''}`);
+            return [`Файл: ${fileName}. Формат DXF, нарисован в браузере (резервный режим).`,
+                `Слои (${geo.layers.length}): ${geo.layers.slice(0, 60).join(', ')}`,
+                `Объектов: ${geo.count}, блоков: ${geo.blockCount}`,
+                'Тексты на чертеже:', ...uniq.slice(0, 400),
+                ...(dimLines.length ? ['Размеры:', ...dimLines] : [])].join('\n');
+        }
+
+        // Минимальный PDF из JPEG-страниц (по странице на картинку)
+        function jpegsToPdf(pages) {
+            const enc = new TextEncoder();
+            const chunks = []; let pos = 0; const offs = [];
+            const push = u8 => { chunks.push(u8); pos += u8.length; };
+            const pushS = s => push(enc.encode(s));
+            const b64ToBytes = d => { const bin = atob(d.split(',')[1]); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
+            const n = pages.length;
+            pushS('%PDF-1.4\n%\u00e2\u00e3\u00cf\u00d3\n');
+            const begin = id => { offs[id] = pos; pushS(`${id} 0 obj\n`); };
+            begin(1); pushS('<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+            begin(2); pushS(`<< /Type /Pages /Count ${n} /Kids [${pages.map((_, i) => `${3 + 3 * i} 0 R`).join(' ')}] >>\nendobj\n`);
+            pages.forEach((pg, i) => {
+                const w = Math.round(pg.width * 72 / 150), h = Math.round(pg.height * 72 / 150);
+                const jpg = b64ToBytes(pg.dataUrl);
+                begin(3 + 3 * i); pushS(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${w} ${h}] /Resources << /XObject << /Im0 ${5 + 3 * i} 0 R >> >> /Contents ${4 + 3 * i} 0 R >>\nendobj\n`);
+                const content = `q ${w} 0 0 ${h} 0 0 cm /Im0 Do Q`;
+                begin(4 + 3 * i); pushS(`<< /Length ${content.length} >>\nstream\n${content}\nendstream\nendobj\n`);
+                begin(5 + 3 * i); pushS(`<< /Type /XObject /Subtype /Image /Width ${pg.width} /Height ${pg.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpg.length} >>\nstream\n`);
+                push(jpg); pushS('\nendstream\nendobj\n');
+            });
+            const total = 3 + 3 * n, xref = pos;
+            pushS(`xref\n0 ${total}\n0000000000 65535 f \n`);
+            for (let id = 1; id < total; id++) pushS(String(offs[id]).padStart(10, '0') + ' 00000 n \n');
+            pushS(`trailer\n<< /Size ${total} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+            return new Blob(chunks, { type: 'application/pdf' });
+        }
+
+        // Главная функция резервного пути: готовит данные так, будто это обычный PDF
+        async function buildClientCad(file) {
+            const buf = await file.arrayBuffer();
+            const head = new TextDecoder('latin1').decode(new Uint8Array(buf.slice(0, 40)));
+            if (head.startsWith('AutoCAD Binary DXF')) throw new Error('это бинарный DXF: сохраните чертёж как «ASCII DXF» или в PDF');
+            if (/^AC\d{4}/.test(head)) throw new Error('это DWG, его в браузере прочитать нельзя');
+            const geo = parseDxfGeometry(dxfDecode(buf));
+            if (!geo.prims.length) throw new Error('в файле не нашлось объектов для отрисовки');
+            const pages = buildDxfPages(geo);
+            currentState.pdfPageImages = pages.map((p, i) => ({ pageNum: i + 1, dataUrl: p.dataUrl, width: p.width, height: p.height }));
+            currentState.aiImages = pages.map((p, i) => {
+                // для ИИ рисуем поверх копии координатную сетку, чистая версия остаётся для скриншотов
+                const c = p.canvas; drawAiGrid(c.getContext('2d'), c.width, c.height);
+                return { pageNum: i + 1, mime: 'image/jpeg', data: c.toDataURL('image/jpeg', 0.82).split(',')[1], label: p.label };
+            });
+            currentState.pdfTextItems = {}; pages.forEach((p, i) => { currentState.pdfTextItems[i + 1] = p.textItems; });
+            currentState.pdfTotalPages = pages.length;
+            currentState.cadData = '';
+            currentState.clientCad = true;
+            setConvertedPdf(pages);
+            return dxfSummaryText(geo, file.name);
+        }
+
+        function setConvertedPdf(pages) {
+            try {
+                if (currentState.convertedPdfUrl) URL.revokeObjectURL(currentState.convertedPdfUrl);
+                currentState.convertedPdfUrl = URL.createObjectURL(jpegsToPdf(pages.map(p => ({ dataUrl: p.dataUrl, width: p.width, height: p.height }))));
+            } catch (_) { currentState.convertedPdfUrl = ''; }
+        }
+
         async function parseRealDXF(file) {
             const rawText = await file.text();
             const lines = rawText.split(/\r?\n/).map(l => l.trim());
@@ -1907,7 +2253,7 @@
             const readErr = async (res) => {
                 let msg = `HTTP ${res.status}`;
                 try { const j = await res.json(); if (j && j.error) msg = typeof j.error === 'string' ? j.error : (j.error.message || msg); } catch (_) {}
-                return new Error(msg);
+                const er = new Error(msg); er.status = res.status; return er;
             };
 
             // 1) Отправляем чертёж: сервер сразу отвечает номером задачи и работает в фоне
@@ -1918,7 +2264,7 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         fileName,
-                        fileExt,
+                        fileExt: currentState.clientCad ? 'pdf' : fileExt,   // DXF, преобразованный в браузере, идёт как обычный PDF
                         text: documentText || '',
                         images: currentState.cadData ? [] : (currentState.aiImages || []).slice(0, MAX_AI_PAGES),
                         cad: currentState.cadData ? { data: currentState.cadData } : undefined,
@@ -1957,9 +2303,10 @@
                         currentState.pdfTotalPages = st.report.previewPages.length;
                     }
                     delete st.report.previewPages;
+                    if (currentState.cadData && currentState.pdfPageImages.length) setConvertedPdf(currentState.pdfPageImages); // CAD → PDF для скачивания
                     return st.report;
                 }
-                if (st.status === 'error') throw new Error((st.error && st.error.message) || 'Ошибка ИИ');
+                if (st.status === 'error') { const er = new Error((st.error && st.error.message) || 'Ошибка ИИ'); er.status = st.error && st.error.status; throw er; }
             }
             throw new Error('Превышено время ожидания ИИ');
         }
@@ -2015,11 +2362,22 @@
                 if (!currentState.isDemoMode && uploadedFileObject) {
                     try {
                         currentState.cadData = '';
+                        currentState.clientCad = false;
+                        if (currentState.convertedPdfUrl) { try { URL.revokeObjectURL(currentState.convertedPdfUrl); } catch (_) {} }
+                        currentState.convertedPdfUrl = '';
                         if ((currentState.fileExt === 'dxf' || currentState.fileExt === 'dwg') && currentState.serverCad && currentState.serverCad[currentState.fileExt]) {
                             currentState.cadData = await fileToBase64(uploadedFileObject);
+                        } else if (currentState.fileExt === 'dxf') {
+                            // сервер не умеет CAD: сразу преобразуем DXF в браузере
+                            try {
+                                currentState.extractedText = await buildClientCad(uploadedFileObject);
+                                if (logEl) logEl.textContent += `\n[02] DXF преобразован в PDF-страницы в браузере`;
+                            } catch (ce) { currentState.clientCad = false; if (logEl) logEl.textContent += `\n[02] Резервная конвертация DXF не удалась: ${ce.message}`; }
                         }
                         if (currentState.fileExt === 'pdf') {
                             currentState.extractedText = await parseRealPDF(uploadedFileObject);
+                        } else if (currentState.fileExt === 'dxf' && currentState.clientCad) {
+                            // уже обработано выше
                         } else if (currentState.fileExt === 'dxf') {
                             currentState.extractedText = await parseRealDXF(uploadedFileObject);
                         } else if (currentState.fileExt === 'dwg') {
@@ -2055,11 +2413,26 @@
                         if (reportObj && Array.isArray(reportObj.issues)) {
                             usedAI = true;
                         }
-                    } catch (aiErr) {
+                    } catch (aiErr0) {
+                        let aiErr = aiErr0;
                         reportObj = null;
-                        currentState.aiError = (aiErr && aiErr.message) || 'неизвестная ошибка';
-                        if (logEl) logEl.textContent += `\n[03] ИИ недоступен: ${currentState.aiError}`;
-                        showToast(`ИИ недоступен: ${currentState.aiError}`, 'error');
+                        // Сервер не смог прочитать DXF: преобразуем его в PDF-страницы в браузере и повторяем проверку
+                        if (currentState.fileExt === 'dxf' && currentState.cadData && !currentState.clientCad && aiErr && aiErr.status === 422 && uploadedFileObject) {
+                            try {
+                                if (logEl) logEl.textContent += `\n[03] Сервер не прочитал DXF (${aiErr.message}). Преобразую в PDF в браузере…`;
+                                currentState.cadData = '';
+                                currentState.extractedText = await buildClientCad(uploadedFileObject);
+                                reportObj = await tryAIAnalysis(currentState.extractedText, currentState.fileName, currentState.fileExt);
+                                if (reportObj && Array.isArray(reportObj.issues)) usedAI = true;
+                                aiErr = null;
+                            } catch (e2) { aiErr = e2; reportObj = null; }
+                        }
+                        if (aiErr) {
+                            reportObj = null;
+                            currentState.aiError = (aiErr && aiErr.message) || 'неизвестная ошибка';
+                            if (logEl) logEl.textContent += `\n[03] ИИ недоступен: ${currentState.aiError}`;
+                            showToast(`ИИ недоступен: ${currentState.aiError}`, 'error');
+                        }
                     } finally {
                         clearInterval(aiTicker);
                     }
@@ -2117,6 +2490,13 @@
             } else if (data.coverage && data.coverage.total > data.coverage.analyzed) {
                 html += note('bg-sky-50 border-sky-200 text-sky-950', `ИИ проверил ${data.coverage.analyzed} из ${data.coverage.total} листов`,
                     'Остальные листы учтены только по извлечённому тексту. Для полной проверки загрузите оставшиеся листы отдельным файлом.');
+            }
+            if (!currentState.isDemoMode && currentState.convertedPdfUrl && (currentState.fileExt === 'dxf' || currentState.fileExt === 'dwg')) {
+                const base = (currentState.fileName || 'drawing').replace(/\.[^.]+$/, '');
+                const how = currentState.clientCad ? 'Сайт сам нарисовал ваш DXF и собрал из него PDF' : 'Чертёж автоматически преобразован в PDF (общий вид и увеличенные фрагменты)';
+                html += note('bg-indigo-50 border-indigo-200 text-indigo-950', 'Чертёж ' + currentState.fileExt.toUpperCase() + ' преобразован в PDF',
+                    how + ', и именно его проверил ИИ. Этот PDF можно скачать.',
+                    `<a href="${esc(currentState.convertedPdfUrl)}" download="${esc(base)}.pdf" class="px-4 py-2 rounded-lg bg-indigo-700 hover:bg-indigo-600 text-white font-semibold text-sm flex-shrink-0">Скачать PDF</a>`);
             }
             box.innerHTML = html;
         }

@@ -140,7 +140,8 @@ function validateInput(raw) {
   const images = (Array.isArray(b.images) ? b.images : []).slice(0, 5).map(i => ({
     pageNum: Number.isInteger(i.pageNum) ? i.pageNum : 1,
     mime: i.mime === 'image/png' ? 'image/png' : 'image/jpeg',
-    data: String(i.data || '')
+    data: String(i.data || ''),
+    label: str(i.label, 80)
   })).filter(i => i.data.length > 100 && /^[A-Za-z0-9+/=]+$/.test(i.data.slice(0, 2000)));
   // Исходный DWG/DXF для серверного преобразования (только если сервер это умеет)
   let cadBuf = null;
@@ -415,25 +416,39 @@ async function convertCad(input, job) {
       const dwgPath = path.join(dir, 'in.dwg');
       await fsp.writeFile(dwgPath, input.cad);
       job.stage = 'Преобразование DWG → DXF…';
-      const args = ['-y', ...(process.env.DWG2DXF_AS ? ['--as', process.env.DWG2DXF_AS] : []), '-o', dxfPath, dwgPath];
-      const r = await run(DWG2DXF, args, CONVERT_TIMEOUT_MS);
-      if (r.timedOut) throw new HttpError(422, 'Преобразование DWG заняло слишком много времени. Сохраните чертёж в PDF и загрузите его.');
-      const ok = fs.existsSync(dxfPath) && fs.statSync(dxfPath).size > 200;
+      // Каскад попыток: сначала как есть, затем с явным указанием версии DXF (помогает с «капризными» DWG)
+      const attempts = process.env.DWG2DXF_AS ? [process.env.DWG2DXF_AS] : ['', 'r2000', 'r2013'];
+      let ok = false, lastErr = '';
+      for (const as of attempts) {
+        await fsp.rm(dxfPath, { force: true }).catch(() => {});
+        const args = ['-y', ...(as ? ['--as', as] : []), '-o', dxfPath, dwgPath];
+        const r = await run(DWG2DXF, args, CONVERT_TIMEOUT_MS);
+        if (r.timedOut) throw new HttpError(422, 'Преобразование DWG заняло слишком много времени. Сохраните чертёж в PDF и загрузите его.');
+        ok = fs.existsSync(dxfPath) && fs.statSync(dxfPath).size > 200;
+        if (ok) { if (as) console.log(`[cad] DWG прочитан с --as ${as}`); break; }
+        lastErr = (r.err || '').slice(0, 300);
+      }
       if (!ok) {
-        console.error('[cad] dwg2dxf не дал результата:', (r.err || '').slice(0, 300));
+        console.error('[cad] dwg2dxf не дал результата:', lastErr);
         throw new HttpError(422, 'Не удалось прочитать этот DWG (версия или объекты не поддерживаются конвертером). Сохраните чертёж в PDF и загрузите его.');
       }
     } else {
       await fsp.writeFile(dxfPath, input.cad);
     }
     job.stage = 'Отрисовка чертежа…';
-    const r = await run(PYTHON, [CONVERTER, dxfPath, dir, String(CAD_MEM_MB), '2200'], CONVERT_TIMEOUT_MS);
-    if (r.timedOut) throw new HttpError(422, 'Чертёж слишком сложный: отрисовка не уложилась по времени. Сохраните его в PDF и загрузите PDF.');
-    let res; try { res = JSON.parse(r.out); } catch { res = null; }
-    if (!res) {
-      console.error('[cad] конвертер упал:', (r.err || r.out || '').slice(0, 400));
-      throw new HttpError(422, 'Не удалось отрисовать чертёж (возможно, не хватило памяти). Сохраните его в PDF и загрузите PDF.');
+    // Две попытки отрисовки: полная, затем облегчённая (меньше картинка, без фрагментов, упрощённый рисовальщик)
+    let res = null, timedOut = false, lastOut = '';
+    for (const mode of [{ px: '2200', lite: '' }, { px: '1400', lite: 'lite' }]) {
+      const r = await run(PYTHON, [CONVERTER, dxfPath, dir, String(CAD_MEM_MB), mode.px, mode.lite], CONVERT_TIMEOUT_MS);
+      lastOut = (r.err || r.out || '').slice(0, 400);
+      if (r.timedOut) { timedOut = true; break; } // слишком долго: повтор только затянет ожидание
+      try { res = JSON.parse(r.out); } catch { res = null; }
+      if (res && res.ok) break;
+      console.error(`[cad] отрисовка (${mode.lite || 'полная'}) не удалась:`, res ? res.error : lastOut);
+      job.stage = 'Повторная отрисовка упрощённым способом…';
     }
+    if (timedOut) throw new HttpError(422, 'Чертёж слишком сложный: отрисовка не уложилась по времени. Сохраните его в PDF и загрузите PDF.');
+    if (!res) throw new HttpError(422, 'Не удалось отрисовать чертёж (возможно, не хватило памяти). Сохраните его в PDF и загрузите PDF.');
     if (!res.ok) throw new HttpError(422, `Не удалось преобразовать чертёж: ${res.error}. Сохраните его в PDF и загрузите PDF.`);
     const images = [];
     for (const [i, im] of res.images.entries()) {
